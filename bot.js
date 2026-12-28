@@ -654,11 +654,14 @@ async function depositTick() {
       return;
     }
 
+    // Transaksi yang sudah dipakai deposit lain tidak boleh dipakai lagi.
+    const usedTxIds = await db.listUsedProviderTxIds().catch(() => new Set());
     for (const dep of pending) {
       const uniqueAmount = Number(dep.total_payment);
       const createdMs = new Date(dep.created_at).getTime();
       const expiryMs = dep.expired_at ? new Date(dep.expired_at).getTime() : createdMs + DEPOSIT_EXPIRY_MS;
       const match = txs.find((t) => {
+        if (usedTxIds.has(String(t.id))) return false;
         if (Number(t.grossAmount) !== uniqueAmount) return false;
         if (!["settlement", "capture"].includes(String(t.status || "").toLowerCase())) return false;
         const tt = t.transactionTime ? new Date(t.transactionTime).getTime() : NaN;
@@ -666,6 +669,7 @@ async function depositTick() {
         return tt >= createdMs - CLOCK_SKEW_MS && tt <= expiryMs + CLOCK_SKEW_MS;
       });
       if (match) {
+        usedTxIds.add(String(match.id));
         await finishDeposit(dep.txn_id, String(match.id));
       } else if (nowMs > expiryMs + CLOCK_SKEW_MS) {
         await db.expireDeposit(dep.txn_id).catch((e) => log("expire deposit error", errorText(e)));
