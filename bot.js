@@ -346,7 +346,15 @@ async function handleBalance(ctx) {
   const { userId, role, messageId, isPhoto } = ctx;
   const kb = menuKeyboard(role);
   if (role === "owner") {
-    await respond(userId, messageId, "Saldo SMSCode tidak ditampilkan di sini. Owner bisa cek lewat /sms-saldo.", kb, isPhoto);
+    const u = await db.getUser(userId).catch(() => null);
+    const n = Number(u ? u.balance : 0);
+    await respond(
+      userId,
+      messageId,
+      `Saldo Owner (Deposit): ${rupiah(n)} (${n} + 0)\n\nUntuk saldo SMSCode, pakai /sms-saldo.`,
+      kb,
+      isPhoto,
+    );
     return;
   }
   const u = await db.getUser(userId).catch(() => null);
@@ -634,6 +642,7 @@ async function finishDeposit(txnId, providerTxId) {
   const text = isOwner
     ? `✅ *Deposit tes owner berhasil!*\n\n` +
       `Nominal diterima: ${rupiah(res.amount)}\n` +
+      `Saldo owner (deposit): ${rupiah(res.balance ?? 0)} (${res.balance ?? 0} + 0)\n` +
       `Pembayaran QRIS terdeteksi otomatis.`
     : `✅ *Deposit berhasil!*\n\n` +
       `Nominal masuk: ${rupiah(res.amount)}\n` +

@@ -53,6 +53,7 @@ Butuh Node.js 22+. Dependensi: `pg`, `qrcode`.
 
 - Saldo owner: saldo SMSCode (`GET /balance`), dipakai saat owner membeli nomor.
   Angka saldo SMSCode tidak ditampilkan di menu atau tombol Cek Saldo. Owner cek lewat `/sms-saldo` (khusus owner).
+- Saldo owner deposit: disimpan di `nokos_users` (role `owner`), bertambah saat owner deposit QRIS. `/saldo` dan tombol Cek Saldo owner menampilkan saldo ini.
 - Saldo reseller: saldo di tabel `nokos_users`, diisi lewat deposit QRIS GoPay Merchant.
   Saat reseller membeli, saldo reseller dipotong sebesar harga produk.
 
@@ -101,6 +102,7 @@ referensi deposit. Karena itu:
 - Tombol "🔄 Cek OTP", "❌ Cancel", "✅ Selesai" — aksi per order.
 - Tombol "💰 Cek Saldo", "📋 Order Aktif", dan "🧾 Riwayat Order" (dari tabel `nokos_orders`).
 - `/beli`, `/saldo`, `/aktif`, `/riwayat` — versi teks.
+- `/saldo` — reseller melihat saldo deposit; owner melihat saldo owner deposit.
 - `/sms-saldo` — cek saldo SMSCode, khusus owner. User lain ditolak.
 
 Hanya owner (`OWNER_ID`) dan reseller yang ditambahkan owner yang bisa memakai bot.
