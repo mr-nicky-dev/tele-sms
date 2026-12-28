@@ -11,7 +11,15 @@ OWNER_ID=chat_id_telegram
 DB_NOKOS=postgresql://user:pass@host:5432/postgres
 ```
 
+Untuk deposit saldo reseller (QRIS via Pakasir):
+
+```env
+PAKASIR_SLUG=slug_proyek_pakasir
+PAKASIR_API_KEY=api_key_pakasir
+```
+
 Opsional: `WA_PRODUCT_ID` (default `1369211578`), `OTP_POLL_MS` (default `5000`),
+`DEPOSIT_POLL_MS` (default `5000`),
 `DB_POOLER_HOST` (default `aws-0-us-east-2.pooler.supabase.com`),
 `MENU_IMAGE_URL` (default `https://files.catbox.moe/pehvp4.jpeg`).
 
@@ -26,6 +34,27 @@ npm start
 ```
 
 Butuh Node.js 22+. Dependensi: `pg`.
+
+## Dua jenis saldo
+
+- Saldo owner: saldo SMSCode (`GET /balance`), dipakai saat owner membeli nomor.
+- Saldo reseller: saldo di tabel `nokos_users`, diisi lewat deposit QRIS Pakasir.
+  Saat reseller membeli, saldo reseller dipotong sebesar harga produk.
+
+Reseller hanya bisa ditambahkan oleh owner:
+
+- `/addreseller <user_id>`
+- `/delreseller <user_id>`
+- `/listreseller`
+
+User lain yang chat bot akan mendapat pesan "Akses ditolak".
+
+## Deposit reseller
+
+1. Reseller tekan tombol 💳 Deposit dan kirim nominal (Rp1.000 – Rp10.000.000).
+2. Bot membuat transaksi QRIS Pakasir dan mengirim tombol "Bayar QRIS".
+3. Bot cek status tiap 5 detik. Saat `completed`, saldo reseller langsung ditambah.
+   Tombol "Cek Status" juga tersedia untuk cek manual.
 
 ## Perintah dan tombol
 
