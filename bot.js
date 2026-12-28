@@ -152,15 +152,7 @@ async function respond(chatId, messageId, text, markup, isPhoto = false) {
 
 async function buildMenuText(user) {
   let saldo = "-";
-  if (user.role === "owner") {
-    try {
-      const b = await sms.getBalance();
-      const n = Number(b.balance);
-      saldo = `💰 Saldo Owner (SMSCode): ${rupiah(n)} (${n} + 0)`;
-    } catch (err) {
-      log("menu balance error", errorText(err));
-    }
-  } else {
+  if (user.role === "reseller") {
     const fresh = await db.getUser(user.userId).catch(() => null);
     const n = Number(fresh ? fresh.balance : user.balance ?? 0);
     saldo = `💰 Saldo Reseller: ${rupiah(n)} (${n} + 0)`;
@@ -354,12 +346,7 @@ async function handleBalance(ctx) {
   const { userId, role, messageId, isPhoto } = ctx;
   const kb = menuKeyboard(role);
   if (role === "owner") {
-    try {
-      const data = await sms.getBalance();
-      await respond(userId, messageId, `Saldo Owner (SMSCode): ${rupiah(data.balance)} (${data.balance} IDR)`, kb, isPhoto);
-    } catch (err) {
-      await respond(userId, messageId, `Gagal cek saldo: ${errorText(err)}`, kb, isPhoto);
-    }
+    await respond(userId, messageId, "Saldo SMSCode tidak ditampilkan di sini. Owner bisa cek lewat /sms-saldo.", kb, isPhoto);
     return;
   }
   const u = await db.getUser(userId).catch(() => null);
@@ -371,6 +358,21 @@ async function handleBalance(ctx) {
     kb,
     isPhoto,
   );
+}
+
+async function handleSmsBalance(ctx) {
+  const { userId, role, messageId, isPhoto } = ctx;
+  if (role !== "owner") {
+    await tg.sendMessage(userId, "Perintah /sms-saldo hanya untuk owner.");
+    return;
+  }
+  const kb = menuKeyboard(role);
+  try {
+    const data = await sms.getBalance();
+    await respond(userId, messageId, `Saldo SMSCode: ${rupiah(data.balance)} (${data.balance} IDR)`, kb, isPhoto);
+  } catch (err) {
+    await respond(userId, messageId, `Gagal cek saldo SMSCode: ${errorText(err)}`, kb, isPhoto);
+  }
 }
 
 async function handleActive(ctx) {
@@ -529,6 +531,7 @@ async function handleDepositPrompt(ctx) {
   const { userId, role, messageId, isPhoto } = ctx;
   const kb = menuKeyboard(role);
   const min = depositMin(role);
+  log("deposit prompt", role, userId, gopay ? "gopay siap" : "gopay belum siap");
   if (!gopay) {
     await respond(
       userId,
@@ -554,6 +557,7 @@ async function handleDepositAmount(user, amountText) {
   const kb = menuKeyboard(user.role);
   const min = depositMin(user.role);
   const amount = Number(String(amountText).replace(/[^0-9]/g, ""));
+  log("deposit amount", user.role, amountText, amount, min);
   if (!Number.isInteger(amount) || amount < min || amount > DEPOSIT_MAX) {
     await sendPhotoView(
       chatId,
@@ -916,6 +920,7 @@ async function handleUpdate(update) {
       isPhoto: Boolean(cq.message?.photo) || photoMessages.has(cq.message?.message_id),
     };
     const [cmd, arg] = String(cq.data || "").split(":");
+    log("callback", cmd, user.role, chatId);
 
     if (cmd === "buy_wa") return handleBuy(ctx);
     if (cmd === "balance") return handleBalance(ctx);
@@ -973,6 +978,8 @@ async function handleUpdate(update) {
     await handleBuy({ userId: chatId, role: user.role });
   } else if (text.startsWith("/saldo")) {
     await handleBalance({ userId: chatId, role: user.role });
+  } else if (text.startsWith("/sms-saldo")) {
+    await handleSmsBalance({ userId: chatId, role: user.role });
   } else if (text.startsWith("/aktif")) {
     await handleActive({ userId: chatId, role: user.role });
   } else if (text.startsWith("/riwayat")) {
