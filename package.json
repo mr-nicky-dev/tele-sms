@@ -1,0 +1,13 @@
+{
+  "name": "tele-sms",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
