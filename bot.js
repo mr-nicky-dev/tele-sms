@@ -98,7 +98,47 @@ async function respond(chatId, messageId, text, markup = mainKeyboard, isPhoto =
   }
 }
 
-async function sendMenu(chatId, text = "Bot OTP WhatsApp Indonesia.\nPilih menu:", messageId = null, isPhoto = false) {
+const SMALLCAPS = {
+  a: "ᴀ", b: "ʙ", c: "ᴄ", d: "ᴅ", e: "ᴇ", f: "ғ", g: "ɢ", h: "ʜ", i: "ɪ", j: "ᴊ",
+  k: "ᴋ", l: "ʟ", m: "ᴍ", n: "ɴ", o: "ᴏ", p: "ᴘ", q: "ǫ", r: "ʀ", s: "s", t: "ᴛ",
+  u: "ᴜ", v: "ᴠ", w: "ᴡ", x: "x", y: "ʏ", z: "ᴢ",
+};
+
+function sc(text) {
+  return String(text).replace(/[a-z]/g, (c) => SMALLCAPS[c]);
+}
+
+async function buildMenuText() {
+  let saldo = "-";
+  try {
+    const b = await sms.getBalance();
+    const n = Number(b.balance);
+    saldo = `💰 Saldo: Rp${n.toLocaleString("en-US")} (${n} + 0)`;
+  } catch (err) {
+    log("menu balance error", errorText(err));
+  }
+  return [
+    `*— 🤖 ${sc("elaina informations")}*`,
+    `┌  ◦ ${sc("prefix")}: /`,
+    `│  ◦ ${sc("version")}: 1.0`,
+    `│  ◦ ${sc("total fitur")}: 5`,
+    `│  ◦ ${sc("nama bot")}: Elaina Asisten`,
+    `│  ◦ ${sc("saldo")}: ${saldo}`,
+    `└  ◦ ${sc("type")}: Node.js (ESM)`,
+    ``,
+    `*LIST MENU*`,
+    `🛒 ${sc("beli otp whatsapp indonesia")}`,
+    `💰 ${sc("cek saldo")}`,
+    `📋 ${sc("order aktif")}`,
+    `🧾 ${sc("riwayat order")}`,
+    ``,
+    `> © Elaina Asisten - 2026`,
+    `© Elaina Asisten`,
+  ].join("\n");
+}
+
+async function sendMenu(chatId, text = null, messageId = null, isPhoto = false) {
+  if (!text) text = await buildMenuText();
   return respond(chatId, messageId, text, mainKeyboard, isPhoto);
 }
 
@@ -351,7 +391,7 @@ async function handleUpdate(update) {
     if (cmd === "balance") return handleBalance(chatId, messageId, isPhoto);
     if (cmd === "active") return handleActive(chatId, messageId, isPhoto);
     if (cmd === "history") return handleHistory(chatId, messageId, isPhoto);
-    if (cmd === "menu") return sendMenu(chatId, "Bot OTP WhatsApp Indonesia.\nPilih menu:", messageId, isPhoto);
+    if (cmd === "menu") return sendMenu(chatId, null, messageId, isPhoto);
     if (cmd === "otp" && arg) return handleOtp(chatId, messageId, isPhoto, Number(arg));
     if (cmd === "cancel" && arg) return handleCancel(chatId, messageId, isPhoto, Number(arg));
     if (cmd === "finish" && arg) return handleFinish(chatId, messageId, isPhoto, Number(arg));
@@ -367,7 +407,7 @@ async function handleUpdate(update) {
   }
   const text = msg.text.trim();
   if (text.startsWith("/start") || text.startsWith("/menu")) {
-    await sendMenu(chatId, "Bot OTP WhatsApp Indonesia.\nPilih menu:");
+    await sendMenu(chatId);
   } else if (text.startsWith("/beli")) {
     await handleBuy(chatId);
   } else if (text.startsWith("/saldo")) {
@@ -377,7 +417,7 @@ async function handleUpdate(update) {
   } else if (text.startsWith("/riwayat")) {
     await handleHistory(chatId);
   } else {
-    await sendMenu(chatId, "Pakai tombol di bawah ini:");
+    await sendMenu(chatId);
   }
 }
 
