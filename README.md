@@ -11,14 +11,14 @@ OWNER_ID=chat_id_telegram
 DB_NOKOS=postgresql://user:pass@host:5432/postgres
 ```
 
-Untuk deposit saldo reseller, owner perlu login akun GoPay Merchant (GoFood Merchant) sekali:
+Untuk deposit saldo reseller, owner perlu login akun GoPay Merchant (GoFood Merchant) sekali.
+Bisa langsung dari bot: owner buka menu **🔧 GoPay Merchant** → **🔐 Login GoPay** →
+kirim nomor HP → kirim OTP. Session, `merchantId`, dan QRIS statis disimpan di tabel
+`nokos_gopay_session`. Atau lewat CLI:
 
 ```bash
 npm run gopay:login
 ```
-
-Login memakai nomor HP merchant (`GOPAY_PHONE`) dan OTP. Session, `merchantId`, dan
-QRIS statis outlet disimpan di tabel `nokos_gopay_session`.
 
 Alternatif tanpa OTP: impor cookie hasil export browser dari portal GoFood Merchant
 (file Netscape cookie, berisi `access_token` dan `refresh_token`):

@@ -1,11 +1,12 @@
 // Bot Telegram untuk beli nomor OTP WhatsApp Indonesia lewat SMSCode v1.
 // Saldo owner = saldo SMSCode. Saldo reseller = saldo deposit (QRIS GoPay Merchant).
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import QRCode from "qrcode";
 import { SmscodeClient, SmscodeError } from "./lib/smscode.js";
 import { TelegramClient } from "./lib/telegram.js";
 import { Db } from "./lib/db.js";
-import { GopayClient, dynamicQris } from "./lib/gopay.js";
+import { GopayClient, dynamicQris, requestOtp, verifyOtp } from "./lib/gopay.js";
 
 function loadEnv(path) {
   if (!fs.existsSync(path)) return;
@@ -49,6 +50,7 @@ const tg = new TelegramClient(TELE_TOKEN);
 const sms = new SmscodeClient(NOKOS_API);
 const db = new Db(DB_NOKOS);
 let gopay = null;
+let gopayLogin = null;
 let depositTickBusy = false;
 
 // orderId -> { chatId, messageId, isPhoto, timer, done, lastCode }
@@ -91,6 +93,7 @@ function menuKeyboard(role) {
   ];
   if (role === "reseller") rows.push([{ text: "💳 Deposit", callback_data: "deposit" }]);
   rows.push([{ text: "🧾 Riwayat Order", callback_data: "history" }]);
+  if (role === "owner") rows.push([{ text: "🔧 GoPay Merchant", callback_data: "gopay" }]);
   return { inline_keyboard: rows };
 }
 
@@ -685,6 +688,148 @@ async function handleDepositCheck(ctx, txnId) {
   }
 }
 
+// --- GoPay Merchant di dalam bot (owner) ---
+
+function gopayKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: "🔐 Login GoPay", callback_data: "gopay_login" }],
+      [{ text: "⬅️ Menu", callback_data: "menu" }],
+    ],
+  };
+}
+
+async function handleGopayStatus(ctx) {
+  const { userId, role, messageId, isPhoto } = ctx;
+  if (role !== "owner") {
+    await respond(userId, messageId, "Hanya owner yang bisa mengatur GoPay.", menuKeyboard(role), isPhoto);
+    return;
+  }
+  const session = await db.getGopaySession().catch(() => null);
+  let text;
+  if (gopay && session?.merchantId) {
+    text =
+      `🔧 *GoPay Merchant*\n\n` +
+      `Status: aktif\n` +
+      `Merchant: ${session.merchantId}\n` +
+      `QRIS statis: ada (${session.staticQris?.length || 0} karakter)\n\n` +
+      `Pembayaran QRIS dicek otomatis tiap ${Math.round(DEPOSIT_POLL_MS / 1000)} detik.`;
+  } else {
+    text =
+      `🔧 *GoPay Merchant*\n\n` +
+      `Status: belum login\n` +
+      `Tekan "🔐 Login GoPay" untuk login OTP di bot ini.\n` +
+      `Bisa juga impor cookie: npm run gopay:cookie -- /path/cookies.txt`;
+  }
+  await respond(userId, messageId, text, gopayKeyboard(), isPhoto);
+}
+
+async function startGopayLogin(ctx) {
+  const { userId, role, messageId, isPhoto } = ctx;
+  if (role !== "owner") {
+    await respond(userId, messageId, "Hanya owner yang bisa login GoPay.", menuKeyboard(role), isPhoto);
+    return;
+  }
+  gopayLogin = { step: "phone" };
+  await respond(
+    userId,
+    messageId,
+    `🔐 *Login GoPay Merchant*\nKirim nomor HP merchant (contoh 08123456789).\nKetik /batal untuk batal.`,
+    gopayKeyboard(),
+    isPhoto,
+  );
+}
+
+async function finishGopayLogin(chatId, client, chosen) {
+  const detail = await client.getMerchant(chosen.id);
+  const qrString = detail.qrString || chosen.qrString;
+  if (!qrString) throw new Error("Merchant tidak punya QRIS statis di outlet.");
+  const s = client.exportSession();
+  const session = {
+    tokens: s.tokens,
+    deviceId: s.deviceId,
+    phone: s.phone,
+    merchantId: chosen.id,
+    staticQris: qrString,
+  };
+  await db.saveGopaySession(session);
+  gopayLogin = null;
+  await loadGopaySession();
+  await sendPhotoView(
+    chatId,
+    `✅ Login GoPay berhasil.\nMerchant: ${chosen.id} — ${chosen.merchantName}\nQRIS statis tersimpan.\n\nDeposit reseller sekarang aktif.`,
+    menuKeyboard("owner"),
+  );
+}
+
+// Mengembalikan true jika input sudah dipakai untuk proses login GoPay.
+async function handleGopayLoginInput(chatId, text) {
+  if (!gopayLogin) return false;
+  if (gopayLogin.step === "phone") {
+    try {
+      const { otpToken } = await requestOtp(text);
+      gopayLogin = { step: "otp", phone: text, otpToken, deviceId: randomUUID() };
+      await sendPhotoView(
+        chatId,
+        `OTP dikirim ke ${text}.\nKirim kode OTP dari SMS/WhatsApp GoPay.\nKetik /batal untuk batal.`,
+        gopayKeyboard(),
+      );
+    } catch (err) {
+      await sendPhotoView(chatId, `Gagal kirim OTP: ${errorText(err)}\nKirim ulang nomor atau ketik /batal.`, gopayKeyboard());
+    }
+    return true;
+  }
+  if (gopayLogin.step === "otp") {
+    const code = text.replace(/\s+/g, "");
+    if (!/^\d{4,6}$/.test(code)) {
+      await tg.sendMessage(chatId, "OTP harus berupa angka. Kirim lagi kode OTP atau /batal.");
+      return true;
+    }
+    try {
+      const tokens = await verifyOtp({ otp: code, otpToken: gopayLogin.otpToken, deviceId: gopayLogin.deviceId });
+      const client = new GopayClient({
+        session: {
+          tokens,
+          deviceId: gopayLogin.deviceId,
+          phone: gopayLogin.phone,
+          merchantId: null,
+          staticQris: null,
+        },
+      });
+      const merchants = await client.searchMerchants();
+      if (!merchants.length) throw new Error("Tidak ada merchant yang bisa diakses.");
+      const preferred =
+        process.env.GOPAY_MERCHANT_ID && merchants.find((m) => m.id === process.env.GOPAY_MERCHANT_ID);
+      if (preferred || merchants.length === 1) {
+        await finishGopayLogin(chatId, client, preferred || merchants[0]);
+      } else {
+        gopayLogin = { step: "merchant", session: client.exportSession(), merchants };
+        const lines = merchants.map((m, i) => `${i + 1}. ${m.id} — ${m.merchantName}`).join("\n");
+        await sendPhotoView(chatId, `Pilih merchant: kirim nomor urut.\n\n${lines}`, gopayKeyboard());
+      }
+    } catch (err) {
+      await sendPhotoView(chatId, `Verifikasi gagal: ${errorText(err)}\nKirim kode OTP lagi atau /batal.`, gopayKeyboard());
+    }
+    return true;
+  }
+  if (gopayLogin.step === "merchant") {
+    const idx = Number(text) - 1;
+    const chosen = gopayLogin.merchants[idx];
+    if (!chosen) {
+      await tg.sendMessage(chatId, "Nomor tidak valid. Kirim nomor urut merchant atau /batal.");
+      return true;
+    }
+    try {
+      const client = new GopayClient({ session: gopayLogin.session });
+      await finishGopayLogin(chatId, client, chosen);
+    } catch (err) {
+      await sendPhotoView(chatId, `Gagal menyimpan session: ${errorText(err)}`, menuKeyboard("owner"));
+    }
+    return true;
+  }
+  return false;
+}
+
 // --- Owner mengelola reseller ---
 
 async function handleOwnerResellerCommand(chatId, text) {
@@ -736,6 +881,8 @@ async function handleUpdate(update) {
     if (cmd === "active") return handleActive(ctx);
     if (cmd === "history") return handleHistory(ctx);
     if (cmd === "deposit") return handleDepositPrompt(ctx);
+    if (cmd === "gopay") return handleGopayStatus(ctx);
+    if (cmd === "gopay_login") return startGopayLogin(ctx);
     if (cmd === "menu") return sendMenu(user, ctx.messageId, ctx.isPhoto);
     if (cmd === "otp" && arg) return handleOtp(ctx, Number(arg));
     if (cmd === "cancel" && arg) return handleCancel(ctx, Number(arg));
@@ -763,6 +910,18 @@ async function handleUpdate(update) {
     }
   }
 
+  if (text.startsWith("/batal")) {
+    awaitingDeposit.delete(user.userId);
+    gopayLogin = null;
+    await sendMenu(user);
+    return;
+  }
+
+  if (user.role === "owner" && gopayLogin && !text.startsWith("/")) {
+    const handled = await handleGopayLoginInput(chatId, text);
+    if (handled) return;
+  }
+
   if (user.role === "owner" && /^\/(addreseller|delreseller|listreseller)(\s|$)/.test(text)) {
     await handleOwnerResellerCommand(chatId, text);
     return;
@@ -779,9 +938,8 @@ async function handleUpdate(update) {
     await handleHistory({ userId: chatId, role: user.role });
   } else if (text.startsWith("/deposit")) {
     await handleDepositPrompt({ userId: chatId, role: user.role });
-  } else if (text.startsWith("/batal")) {
-    awaitingDeposit.delete(user.userId);
-    await sendMenu(user);
+  } else if (text.startsWith("/gopay")) {
+    await handleGopayStatus({ userId: chatId, role: user.role });
   } else {
     await sendMenu(user);
   }
