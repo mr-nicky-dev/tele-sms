@@ -30,6 +30,7 @@ const WA_PRODUCT_ID = Number(process.env.WA_PRODUCT_ID || 1369211578);
 const WA_COUNTRY_ID = 7;
 const WA_PLATFORM_ID = 1;
 const POLL_MS = Number(process.env.OTP_POLL_MS || 5000);
+const MENU_IMAGE_URL = process.env.MENU_IMAGE_URL || "https://files.catbox.moe/pehvp4.jpeg";
 
 if (!TELE_TOKEN || !OWNER_ID || !NOKOS_API || !DB_NOKOS) {
   console.error("Isi TELE_TOKEN, OWNER_ID, NOKOS_API, dan DB_NOKOS di .env dulu.");
@@ -68,16 +69,32 @@ async function respond(chatId, messageId, text, markup = mainKeyboard) {
   try {
     return await tg.editMessageText(chatId, messageId, text, markup);
   } catch (err) {
-    if (/message is not modified/i.test(err.message)) return null;
-    if (/message to edit not found|message can't be edited/i.test(err.message)) {
+    const m = err.message || "";
+    if (/message is not modified/i.test(m)) return null;
+    if (/no text in the message/i.test(m)) {
+      try {
+        return await tg.editMessageCaption(chatId, messageId, text, markup);
+      } catch (err2) {
+        if (/message is not modified/i.test(err2.message || "")) return null;
+        throw err2;
+      }
+    }
+    if (/message to edit not found|message can't be edited/i.test(m)) {
       return tg.sendMessage(chatId, text, markup);
     }
     throw err;
   }
 }
 
-async function sendMenu(chatId, text = "Pilih menu:", messageId = null) {
-  return respond(chatId, messageId, text, mainKeyboard);
+async function sendMenu(chatId, text = "Bot OTP WhatsApp Indonesia.\nPilih menu:", messageId = null) {
+  if (messageId) return respond(chatId, messageId, text, mainKeyboard);
+  try {
+    const msg = await tg.sendPhoto(chatId, MENU_IMAGE_URL, text, mainKeyboard);
+    return msg;
+  } catch (err) {
+    log("sendPhoto error", err.message || String(err));
+    return tg.sendMessage(chatId, text, mainKeyboard);
+  }
 }
 
 function orderButtons(orderId, hasOtp = false) {
@@ -306,7 +323,7 @@ async function handleUpdate(update) {
     if (cmd === "balance") return handleBalance(chatId, messageId);
     if (cmd === "active") return handleActive(chatId, messageId);
     if (cmd === "history") return handleHistory(chatId, messageId);
-    if (cmd === "menu") return sendMenu(chatId, "Pilih menu:", messageId);
+    if (cmd === "menu") return sendMenu(chatId, "Bot OTP WhatsApp Indonesia.\nPilih menu:", messageId);
     if (cmd === "otp" && arg) return handleOtp(chatId, messageId, Number(arg));
     if (cmd === "cancel" && arg) return handleCancel(chatId, messageId, Number(arg));
     if (cmd === "finish" && arg) return handleFinish(chatId, messageId, Number(arg));

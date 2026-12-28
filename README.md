@@ -12,7 +12,8 @@ DB_NOKOS=postgresql://user:pass@host:5432/postgres
 ```
 
 Opsional: `WA_PRODUCT_ID` (default `1369211578`), `OTP_POLL_MS` (default `5000`),
-`DB_POOLER_HOST` (default `aws-0-us-east-2.pooler.supabase.com`).
+`DB_POOLER_HOST` (default `aws-0-us-east-2.pooler.supabase.com`),
+`MENU_IMAGE_URL` (default `https://files.catbox.moe/pehvp4.jpeg`).
 
 Jika `DB_NOKOS` memakai host Supabase `db.<ref>.supabase.co` (biasanya hanya IPv6),
 bot otomatis konek lewat pooler Supabase (`postgres.<ref>` di port 6543).
@@ -28,7 +29,8 @@ Butuh Node.js 22+. Dependensi: `pg`.
 
 ## Perintah dan tombol
 
-- `/start` atau `/menu` — tampilkan menu tombol.
+- `/start` atau `/menu` — tampilkan menu tombol dengan foto menu.
+  Saat tombol ditekan, caption foto diganti dengan isi menu yang dipilih.
 - Tombol "🛒 Beli OTP WhatsApp Indonesia" — beli nomor, lalu bot kirim nomor dan memantau OTP.
 - Tombol "🔄 Cek OTP", "❌ Cancel", "✅ Selesai" — aksi per order.
 - Tombol "💰 Cek Saldo", "📋 Order Aktif", dan "🧾 Riwayat Order" (dari tabel `nokos_orders`).
