@@ -998,7 +998,13 @@ async function handleUpdate(update) {
   } else if (text.startsWith("/riwayat")) {
     await handleHistory({ userId: chatId, role: user.role });
   } else if (text.startsWith("/deposit")) {
-    await handleDepositPrompt({ userId: chatId, role: user.role });
+    const arg = text.replace(/^\/deposit(@\S+)?\s*/, "").trim();
+    if (arg) {
+      awaitingDeposit.delete(chatId);
+      await handleDepositAmount({ userId: chatId, role: user.role }, arg);
+    } else {
+      await handleDepositPrompt({ userId: chatId, role: user.role });
+    }
   } else if (text.startsWith("/gopay")) {
     await handleGopayStatus({ userId: chatId, role: user.role });
   } else if (text.startsWith("/login")) {
