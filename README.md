@@ -12,8 +12,8 @@ DB_NOKOS=postgresql://user:pass@host:5432/postgres
 ```
 
 Untuk deposit saldo reseller, owner perlu login akun GoPay Merchant (GoFood Merchant) sekali.
-Bisa langsung dari bot: owner buka menu **🔧 GoPay Merchant** → **🔐 Login GoPay** →
-kirim nomor HP → kirim OTP (bisa juga ketik `/login`). Token (access + refresh), `merchantId`, dan QRIS statis disimpan
+Bisa langsung dari bot: owner ketik `/login` →
+kirim nomor HP → kirim OTP. Token (access + refresh), `merchantId`, dan QRIS statis disimpan
 di tabel `nokos_gopay_session`, jadi tidak perlu login ulang tiap restart. Access token
 di-refresh otomatis dan hasilnya langsung disimpan. Kalau token ada tapi `merchantId`/QRIS
 belum ada, bot melengkapinya otomatis tanpa login ulang. Atau lewat CLI:

@@ -93,7 +93,6 @@ function menuKeyboard(role) {
   ];
   if (role === "reseller") rows.push([{ text: "💳 Deposit", callback_data: "deposit" }]);
   rows.push([{ text: "🧾 Riwayat Order", callback_data: "history" }]);
-  if (role === "owner") rows.push([{ text: "🔧 GoPay Merchant", callback_data: "gopay" }]);
   return { inline_keyboard: rows };
 }
 
