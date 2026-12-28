@@ -11,15 +11,18 @@ OWNER_ID=chat_id_telegram
 DB_NOKOS=postgresql://user:pass@host:5432/postgres
 ```
 
-Untuk deposit saldo reseller (QRIS via Pakasir):
+Untuk deposit saldo reseller, owner perlu login akun GoPay Merchant (GoFood Merchant) sekali:
 
-```env
-PAKASIR_SLUG=slug_proyek_pakasir
-PAKASIR_API_KEY=api_key_pakasir
+```bash
+npm run gopay:login
 ```
 
-Opsional: `WA_PRODUCT_ID` (default `1369211578`), `OTP_POLL_MS` (default `5000`),
-`DEPOSIT_POLL_MS` (default `5000`),
+Login memakai nomor HP merchant (`GOPAY_PHONE`) dan OTP. Session, `merchantId`, dan
+QRIS statis outlet disimpan di tabel `nokos_gopay_session`.
+
+Opsional: `GOPAY_PHONE`, `GOPAY_MERCHANT_ID`, `WA_PRODUCT_ID` (default `1369211578`),
+`OTP_POLL_MS` (default `5000`), `DEPOSIT_POLL_MS` (default `5000`),
+`DEPOSIT_EXPIRY_MS` (default `300000`),
 `DB_POOLER_HOST` (default `aws-0-us-east-2.pooler.supabase.com`),
 `MENU_IMAGE_URL` (default `https://files.catbox.moe/pehvp4.jpeg`).
 
@@ -33,12 +36,12 @@ Tabel `nokos_orders` dibuat otomatis saat bot mulai.
 npm start
 ```
 
-Butuh Node.js 22+. Dependensi: `pg`.
+Butuh Node.js 22+. Dependensi: `pg`, `qrcode`.
 
 ## Dua jenis saldo
 
 - Saldo owner: saldo SMSCode (`GET /balance`), dipakai saat owner membeli nomor.
-- Saldo reseller: saldo di tabel `nokos_users`, diisi lewat deposit QRIS Pakasir.
+- Saldo reseller: saldo di tabel `nokos_users`, diisi lewat deposit QRIS GoPay Merchant.
   Saat reseller membeli, saldo reseller dipotong sebesar harga produk.
 
 Reseller hanya bisa ditambahkan oleh owner:
@@ -49,12 +52,18 @@ Reseller hanya bisa ditambahkan oleh owner:
 
 User lain yang chat bot akan mendapat pesan "Akses ditolak".
 
-## Deposit reseller
+## Deposit reseller (sistem sendiri, QRIS GoPay Merchant)
 
 1. Reseller tekan tombol 💳 Deposit dan kirim nominal (Rp1.000 – Rp10.000.000).
-2. Bot membuat transaksi QRIS Pakasir dan mengirim tombol "Bayar QRIS".
-3. Bot cek status tiap 5 detik. Saat `completed`, saldo reseller langsung ditambah.
-   Tombol "Cek Status" juga tersedia untuk cek manual.
+2. Bot memilih nominal unik (nominal + offset 1–999), membuat QRIS dinamis dari
+   QRIS statis outlet, lalu mengirim gambar QR + nominal yang harus dibayar persis.
+3. Bot polling feed transaksi merchant tiap 5 detik (`lib/gopay.js`, data dari
+   akun GoFood Merchant). Jika ada transaksi lunas dengan nominal unik cocok,
+   deposit ditandai `completed` dan saldo reseller langsung ditambah.
+4. Deposit kedaluwarsa setelah `DEPOSIT_EXPIRY_MS` (default 5 menit).
+
+Catatan: sistem ini memakai endpoint tidak resmi portal GoFood Merchant
+(login OTP, merchant search, feed transaksi). Pakai hanya dengan akun merchant sendiri.
 
 ## Perintah dan tombol
 
@@ -66,7 +75,7 @@ User lain yang chat bot akan mendapat pesan "Akses ditolak".
 - Tombol "💰 Cek Saldo", "📋 Order Aktif", dan "🧾 Riwayat Order" (dari tabel `nokos_orders`).
 - `/beli`, `/saldo`, `/aktif`, `/riwayat` — versi teks.
 
-Hanya `OWNER_ID` yang bisa memakai bot.
+Hanya owner (`OWNER_ID`) dan reseller yang ditambahkan owner yang bisa memakai bot.
 
 ## Dokumentasi API
 

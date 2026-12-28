@@ -1,10 +1,11 @@
 // Bot Telegram untuk beli nomor OTP WhatsApp Indonesia lewat SMSCode v1.
-// Saldo owner = saldo SMSCode. Saldo reseller = saldo deposit (Pakasir QRIS).
+// Saldo owner = saldo SMSCode. Saldo reseller = saldo deposit (QRIS GoPay Merchant).
 import fs from "node:fs";
+import QRCode from "qrcode";
 import { SmscodeClient, SmscodeError } from "./lib/smscode.js";
 import { TelegramClient } from "./lib/telegram.js";
 import { Db } from "./lib/db.js";
-import { PakasirClient } from "./lib/pakasir.js";
+import { GopayClient, dynamicQris } from "./lib/gopay.js";
 
 function loadEnv(path) {
   if (!fs.existsSync(path)) return;
@@ -33,9 +34,9 @@ const WA_COUNTRY_ID = 7;
 const WA_PLATFORM_ID = 1;
 const POLL_MS = Number(process.env.OTP_POLL_MS || 5000);
 const DEPOSIT_POLL_MS = Number(process.env.DEPOSIT_POLL_MS || 5000);
+const DEPOSIT_EXPIRY_MS = Number(process.env.DEPOSIT_EXPIRY_MS || 5 * 60 * 1000);
+const CLOCK_SKEW_MS = 60000;
 const MENU_IMAGE_URL = process.env.MENU_IMAGE_URL || "https://files.catbox.moe/pehvp4.jpeg";
-const PAKASIR_SLUG = process.env.PAKASIR_SLUG || "";
-const PAKASIR_API_KEY = process.env.PAKASIR_API_KEY || "";
 const DEPOSIT_MIN = 1000;
 const DEPOSIT_MAX = 10000000;
 
@@ -47,12 +48,11 @@ if (!TELE_TOKEN || !OWNER_ID || !NOKOS_API || !DB_NOKOS) {
 const tg = new TelegramClient(TELE_TOKEN);
 const sms = new SmscodeClient(NOKOS_API);
 const db = new Db(DB_NOKOS);
-const pakasir = PAKASIR_SLUG && PAKASIR_API_KEY ? new PakasirClient({ slug: PAKASIR_SLUG, apiKey: PAKASIR_API_KEY }) : null;
+let gopay = null;
+let depositTickBusy = false;
 
 // orderId -> { chatId, messageId, isPhoto, timer, done, lastCode }
 const watchers = new Map();
-// txnId -> { timer, done }
-const depositWatchers = new Map();
 // id pesan yang dikirim sebagai foto menu
 const photoMessages = new Set();
 // user id yang sedang menunggu input nominal deposit
@@ -462,16 +462,34 @@ async function handleFinish(ctx, orderId) {
   }
 }
 
-// --- Deposit saldo reseller (Pakasir QRIS) ---
+// --- Deposit saldo reseller (QRIS GoPay Merchant) ---
 
 function depositButtons(txnId) {
   return {
     inline_keyboard: [
-      [{ text: "💳 Bayar QRIS", url: pakasir.paymentLink(txnId) }],
       [{ text: "🔄 Cek Status", callback_data: `dep:${txnId}` }],
       [{ text: "⬅️ Menu", callback_data: "menu" }],
     ],
   };
+}
+
+async function loadGopaySession() {
+  try {
+    const session = await db.getGopaySession();
+    if (session?.tokens?.accessToken && session.merchantId && session.staticQris) {
+      gopay = new GopayClient({
+        session,
+        onSessionUpdate: async (s) => {
+          await db.saveGopaySession(s).catch((e) => log("save gopay session error", errorText(e)));
+        },
+      });
+      return true;
+    }
+  } catch (err) {
+    log("load gopay session error", errorText(err));
+  }
+  gopay = null;
+  return false;
 }
 
 async function handleDepositPrompt(ctx) {
@@ -481,11 +499,11 @@ async function handleDepositPrompt(ctx) {
     await respond(userId, messageId, "Deposit hanya untuk reseller.\nSaldo owner berasal dari SMSCode.", kb, isPhoto);
     return;
   }
-  if (!pakasir) {
+  if (!gopay) {
     await respond(
       userId,
       messageId,
-      "Deposit belum aktif.\nOwner perlu mengisi PAKASIR_SLUG dan PAKASIR_API_KEY di .env.",
+      "Deposit belum aktif.\nOwner perlu login GoPay Merchant dulu: npm run gopay:login",
       kb,
       isPhoto,
     );
@@ -514,43 +532,63 @@ async function handleDepositAmount(user, amountText) {
     return;
   }
   awaitingDeposit.delete(chatId);
+  if (!gopay) {
+    await sendPhotoView(chatId, "Deposit belum aktif. Owner belum login GoPay Merchant.", kb);
+    return;
+  }
 
-  let tx;
   try {
+    const taken = new Set(await db.takenDepositAmounts());
+    let offset = null;
+    for (let i = 1; i <= 999; i++) {
+      if (!taken.has(amount + i)) {
+        offset = i;
+        break;
+      }
+    }
+    if (offset === null) {
+      await sendPhotoView(chatId, "Slot nominal unik sedang penuh. Coba lagi beberapa menit.", kb);
+      return;
+    }
+    const uniqueAmount = amount + offset;
+    const txnId = `pay_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const orderId = `DEP-${chatId}-${Date.now()}`;
-    tx = await pakasir.createQris(orderId, amount);
+    const qrString = dynamicQris(gopay.staticQris, uniqueAmount);
+    const expiresAt = new Date(Date.now() + DEPOSIT_EXPIRY_MS);
+
     await db.createDeposit({
       userId: chatId,
-      txnId: tx.txn_id,
-      orderId: tx.order_id || orderId,
-      amount: tx.amount ?? amount,
-      totalPayment: tx.total_payment ?? null,
-      qrString: tx.qr_string ?? null,
-      expiredAt: tx.expired_at ?? null,
+      txnId,
+      orderId,
+      amount,
+      totalPayment: uniqueAmount,
+      qrString,
+      expiredAt: expiresAt.toISOString(),
     });
+
+    const png = await QRCode.toBuffer(qrString, { width: 640, margin: 2 });
     const text =
       `💳 *Deposit Saldo*\n\n` +
-      `Nominal: ${rupiah(tx.amount ?? amount)}\n` +
-      `Total bayar: ${rupiah(tx.total_payment ?? amount)}\n` +
-      `Order: ${tx.order_id || orderId}\n` +
-      `Kedaluwarsa: ${tx.expired_at ?? "-"}\n\n` +
-      `Tekan "Bayar QRIS" lalu selesaikan pembayaran.\nSaldo masuk otomatis setelah pembayaran diterima.`;
-    const msg = await sendPhotoView(chatId, text, depositButtons(tx.txn_id));
-    watchDeposit(tx.txn_id);
-    return msg;
+      `Bayar tepat: ${rupiah(uniqueAmount)}\n` +
+      `Deposit masuk: ${rupiah(amount)}\n` +
+      `Kode unik: +${offset}\n` +
+      `Order: ${orderId}\n` +
+      `Kedaluwarsa: ${expiresAt.toISOString()}\n\n` +
+      `Scan QRIS ini lalu bayar persis ${rupiah(uniqueAmount)}.\nSaldo masuk otomatis setelah pembayaran diterima.`;
+    try {
+      const msg = await tg.sendPhotoBuffer(chatId, png, text, depositButtons(txnId));
+      if (msg?.message_id) photoMessages.add(msg.message_id);
+    } catch (err) {
+      log("send qr photo error", errorText(err));
+      await tg.sendMessage(chatId, text, depositButtons(txnId));
+    }
   } catch (err) {
     await sendPhotoView(chatId, `Gagal buat transaksi deposit: ${errorText(err)}`, kb);
   }
 }
 
-async function finishDeposit(txnId, detail) {
-  const dep = await db.getDeposit(txnId).catch(() => null);
-  if (!dep) return null;
-  if (detail && (detail.order_id !== dep.order_id || Number(detail.amount) !== Number(dep.amount))) {
-    log("deposit mismatch", txnId, detail.order_id, dep.order_id, detail.amount, dep.amount);
-    return null;
-  }
-  const res = await db.completeDeposit(txnId).catch((e) => {
+async function finishDeposit(txnId, providerTxId) {
+  const res = await db.completeDeposit(txnId, providerTxId).catch((e) => {
     log("completeDeposit error", errorText(e));
     return null;
   });
@@ -567,78 +605,79 @@ async function finishDeposit(txnId, detail) {
   return res;
 }
 
-function watchDeposit(txnId) {
-  if (depositWatchers.has(txnId)) return;
-  const state = { timer: null, done: false };
-  depositWatchers.set(txnId, state);
-
-  const tick = async () => {
-    if (state.done) return;
+// Satu tick: ambil feed transaksi GoPay lalu cocokkan dengan deposit pending.
+async function depositTick() {
+  if (depositTickBusy || !gopay) return;
+  depositTickBusy = true;
+  try {
+    const pending = await db.listPendingDeposits();
+    if (!pending.length) return;
+    const nowMs = Date.now();
+    const earliest = Math.min(...pending.map((p) => new Date(p.created_at).getTime()));
+    let txs = [];
     try {
-      const detail = await pakasir.getStatus(txnId);
-      if (detail.status === "completed") {
-        state.done = true;
-        clearTimeout(state.timer);
-        await finishDeposit(txnId, detail);
-        return;
-      }
-      if (detail.status === "canceled") {
-        state.done = true;
-        clearTimeout(state.timer);
-        await db.cancelDeposit(txnId).catch(() => {});
-        return;
-      }
-      const dep = await db.getDeposit(txnId).catch(() => null);
-      if (dep?.expired_at && Date.now() > new Date(dep.expired_at).getTime() + 10 * 60 * 1000) {
-        state.done = true;
-        clearTimeout(state.timer);
-        return;
-      }
+      txs = await gopay.listTransactions({
+        startTime: earliest - CLOCK_SKEW_MS,
+        endTime: nowMs + CLOCK_SKEW_MS,
+        size: 100,
+      });
     } catch (err) {
-      log("deposit poll error", txnId, errorText(err));
+      log("gopay feed error", errorText(err));
+      return;
     }
-    if (!state.done) state.timer = setTimeout(tick, DEPOSIT_POLL_MS);
-  };
 
-  state.timer = setTimeout(tick, DEPOSIT_POLL_MS);
+    for (const dep of pending) {
+      const uniqueAmount = Number(dep.total_payment);
+      const createdMs = new Date(dep.created_at).getTime();
+      const expiryMs = dep.expired_at ? new Date(dep.expired_at).getTime() : createdMs + DEPOSIT_EXPIRY_MS;
+      const match = txs.find((t) => {
+        if (Number(t.grossAmount) !== uniqueAmount) return false;
+        if (!["settlement", "capture"].includes(String(t.status || "").toLowerCase())) return false;
+        const tt = t.transactionTime ? new Date(t.transactionTime).getTime() : NaN;
+        if (!Number.isFinite(tt)) return true;
+        return tt >= createdMs - CLOCK_SKEW_MS && tt <= expiryMs + CLOCK_SKEW_MS;
+      });
+      if (match) {
+        await finishDeposit(dep.txn_id, String(match.id));
+      } else if (nowMs > expiryMs + CLOCK_SKEW_MS) {
+        await db.expireDeposit(dep.txn_id).catch((e) => log("expire deposit error", errorText(e)));
+      }
+    }
+  } catch (err) {
+    log("deposit tick error", errorText(err));
+  } finally {
+    depositTickBusy = false;
+  }
 }
 
 async function handleDepositCheck(ctx, txnId) {
   const { userId, role, messageId, isPhoto } = ctx;
   const kb = menuKeyboard(role);
-  if (!pakasir) {
-    await respond(userId, messageId, "Deposit belum aktif.", kb, isPhoto);
-    return;
-  }
   try {
-    const dep = await db.getDeposit(txnId);
+    let dep = await db.getDeposit(txnId);
     if (!dep) {
       await respond(userId, messageId, "Transaksi deposit tidak ditemukan.", kb, isPhoto);
       return;
+    }
+    if (dep.status === "pending") {
+      await depositTick();
+      dep = await db.getDeposit(txnId);
     }
     if (dep.status === "completed") {
       await respond(userId, messageId, "✅ Deposit ini sudah lunas. Saldo sudah masuk.", kb, isPhoto);
       return;
     }
-    const detail = await pakasir.getStatus(txnId);
-    if (detail.status === "completed") {
-      const res = await finishDeposit(txnId, detail);
-      await respond(
-        userId,
-        messageId,
-        res
-          ? `✅ Deposit berhasil.\nNominal: ${rupiah(res.amount)}\nSaldo: ${rupiah(res.balance)}`
-          : "Pembayaran terdeteksi, tapi data tidak cocok. Hubungi owner.",
-        kb,
-        isPhoto,
-      );
-      return;
-    }
+    const text =
+      `Status deposit: ${dep.status}\n` +
+      `Deposit: ${rupiah(dep.amount)}\n` +
+      `Bayar tepat: ${rupiah(dep.total_payment)}\n` +
+      `Order: ${dep.order_id}\n` +
+      `Kedaluwarsa: ${dep.expired_at ? new Date(dep.expired_at).toISOString() : "-"}`;
     await respond(
       userId,
       messageId,
-      `Status deposit: ${detail.status || "pending"}\nNominal: ${rupiah(dep.amount)}`,
-      depositButtons(txnId),
+      text,
+      dep.status === "pending" ? depositButtons(txnId) : kb,
       isPhoto,
     );
   } catch (err) {
@@ -765,21 +804,19 @@ async function resumePending() {
   } catch (err) {
     log("resume api error", errorText(err));
   }
-  if (pakasir) {
-    try {
-      const deps = await db.listPendingDeposits();
-      for (const d of deps) watchDeposit(d.txn_id);
-    } catch (err) {
-      log("resume deposit error", errorText(err));
-    }
-  }
 }
 
 async function main() {
-  log(`Bot mulai. Produk WA: ${WA_PRODUCT_ID}. Pakasir: ${pakasir ? "aktif" : "belum diisi"}`);
+  log(`Bot mulai. Produk WA: ${WA_PRODUCT_ID}.`);
   await db.init();
   log("Database siap.");
+  const gopayReady = await loadGopaySession();
+  log(`GoPay Merchant: ${gopayReady ? "siap" : "belum login (npm run gopay:login)"}`);
   await resumePending();
+  depositTick().catch((e) => log("deposit tick error", errorText(e)));
+  setInterval(() => {
+    depositTick().catch((e) => log("deposit tick error", errorText(e)));
+  }, DEPOSIT_POLL_MS);
   let offset = 0;
   for (;;) {
     let updates;
