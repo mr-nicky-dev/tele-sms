@@ -63,8 +63,21 @@ function errorText(err) {
   return err.message || String(err);
 }
 
-async function sendMenu(chatId, text = "Pilih menu:") {
-  return tg.sendMessage(chatId, text, mainKeyboard);
+async function respond(chatId, messageId, text, markup = mainKeyboard) {
+  if (!messageId) return tg.sendMessage(chatId, text, markup);
+  try {
+    return await tg.editMessageText(chatId, messageId, text, markup);
+  } catch (err) {
+    if (/message is not modified/i.test(err.message)) return null;
+    if (/message to edit not found|message can't be edited/i.test(err.message)) {
+      return tg.sendMessage(chatId, text, markup);
+    }
+    throw err;
+  }
+}
+
+async function sendMenu(chatId, text = "Pilih menu:", messageId = null) {
+  return respond(chatId, messageId, text, mainKeyboard);
 }
 
 function orderButtons(orderId, hasOtp = false) {
@@ -76,7 +89,7 @@ function orderButtons(orderId, hasOtp = false) {
   return { inline_keyboard: rows };
 }
 
-async function handleBuy(chatId) {
+async function handleBuy(chatId, messageId = null) {
   // Cek produk masih ada di katalog sebelum beli.
   try {
     const products = await sms.catalogProducts({
@@ -85,15 +98,15 @@ async function handleBuy(chatId) {
       limit: 1000,
     });
     if (!products.some((p) => p.id === WA_PRODUCT_ID)) {
-      await tg.sendMessage(
+      await respond(
         chatId,
+        messageId,
         `Produk ${WA_PRODUCT_ID} sedang tidak tersedia di katalog. Coba lagi nanti.`,
-        mainKeyboard,
       );
       return;
     }
   } catch (err) {
-    await tg.sendMessage(chatId, `Gagal cek katalog: ${errorText(err)}`, mainKeyboard);
+    await respond(chatId, messageId, `Gagal cek katalog: ${errorText(err)}`);
     return;
   }
 
@@ -101,13 +114,13 @@ async function handleBuy(chatId) {
   try {
     data = await sms.createOrder(WA_PRODUCT_ID, 1);
   } catch (err) {
-    await tg.sendMessage(chatId, `Gagal beli nomor: ${errorText(err)}`, mainKeyboard);
+    await respond(chatId, messageId, `Gagal beli nomor: ${errorText(err)}`);
     return;
   }
 
   const order = data.orders?.[0];
   if (!order) {
-    await tg.sendMessage(chatId, "Order gagal dibuat.", mainKeyboard);
+    await respond(chatId, messageId, "Order gagal dibuat.");
     return;
   }
 
@@ -131,12 +144,15 @@ async function handleBuy(chatId) {
     log("db save error", errorText(err));
   }
 
+  let orderMessageId = messageId;
   try {
-    const msg = await tg.sendMessage(chatId, text, orderButtons(order.id));
-    watchOrder(order.id, chatId, msg.message_id);
+    const msg = await respond(chatId, messageId, text, orderButtons(order.id));
+    if (msg?.message_id) orderMessageId = msg.message_id;
   } catch (err) {
+    log("send order message error", errorText(err));
     await tg.sendMessage(chatId, `Nomor dibuat (order ${order.id}), tapi gagal kirim pesan: ${errorText(err)}`, mainKeyboard);
   }
+  watchOrder(order.id, chatId, orderMessageId);
 }
 
 function watchOrder(orderId, chatId, messageId) {
@@ -159,8 +175,9 @@ function watchOrder(orderId, chatId, messageId) {
         state.lastCode = order.otp_code;
         state.done = true;
         clearTimeout(state.timer);
-        await tg.sendMessage(
+        await respond(
           chatId,
+          state.messageId,
           `OTP WhatsApp masuk!\n\nNomor: +${order.phone_number}\nKode: ${order.otp_code}\nOrder ID: ${order.id}`,
           orderButtons(orderId, true),
         );
@@ -169,11 +186,11 @@ function watchOrder(orderId, chatId, messageId) {
       if (["CANCELED", "COMPLETED", "EXPIRED"].includes(order.status)) {
         state.done = true;
         clearTimeout(state.timer);
-        await tg.sendMessage(
+        await respond(
           chatId,
+          state.messageId,
           `Order ${order.id} berstatus ${order.status}.` +
             (order.status === "CANCELED" ? "\nSaldo dikembalikan penuh." : ""),
-          mainKeyboard,
         );
         return;
       }
@@ -190,84 +207,86 @@ function watchOrder(orderId, chatId, messageId) {
   state.timer = setTimeout(tick, POLL_MS);
 }
 
-async function handleBalance(chatId) {
+async function handleBalance(chatId, messageId = null) {
   try {
     const data = await sms.getBalance();
-    await tg.sendMessage(chatId, `Saldo kamu: ${data.balance} ${data.currency}`, mainKeyboard);
+    await respond(chatId, messageId, `Saldo kamu: ${data.balance} ${data.currency}`);
   } catch (err) {
-    await tg.sendMessage(chatId, `Gagal cek saldo: ${errorText(err)}`, mainKeyboard);
+    await respond(chatId, messageId, `Gagal cek saldo: ${errorText(err)}`);
   }
 }
 
-async function handleActive(chatId) {
+async function handleActive(chatId, messageId = null) {
   try {
     const orders = await sms.activeOrders();
     if (!orders.length) {
-      await tg.sendMessage(chatId, "Tidak ada order aktif.", mainKeyboard);
+      await respond(chatId, messageId, "Tidak ada order aktif.");
       return;
     }
     const lines = orders.map((o) => `• Order ${o.id} — ${o.status} — kedaluwarsa ${o.expires_at}`);
-    await tg.sendMessage(chatId, `Order aktif:\n${lines.join("\n")}`, mainKeyboard);
+    await respond(chatId, messageId, `Order aktif:\n${lines.join("\n")}`);
   } catch (err) {
-    await tg.sendMessage(chatId, `Gagal ambil order aktif: ${errorText(err)}`, mainKeyboard);
+    await respond(chatId, messageId, `Gagal ambil order aktif: ${errorText(err)}`);
   }
 }
 
-async function handleHistory(chatId) {
+async function handleHistory(chatId, messageId = null) {
   try {
     const rows = await db.listRecent(chatId, 10);
     if (!rows.length) {
-      await tg.sendMessage(chatId, "Belum ada riwayat order.", mainKeyboard);
+      await respond(chatId, messageId, "Belum ada riwayat order.");
       return;
     }
     const lines = rows.map((r) => {
       const otp = r.otp_code ? ` | OTP ${r.otp_code}` : "";
       return `• ${r.order_id} — +${r.phone_number} — ${r.status}${otp} — ${r.amount} IDR`;
     });
-    await tg.sendMessage(chatId, `Riwayat order terakhir:\n${lines.join("\n")}`, mainKeyboard);
+    await respond(chatId, messageId, `Riwayat order terakhir:\n${lines.join("\n")}`);
   } catch (err) {
-    await tg.sendMessage(chatId, `Gagal ambil riwayat: ${errorText(err)}`, mainKeyboard);
+    await respond(chatId, messageId, `Gagal ambil riwayat: ${errorText(err)}`);
   }
 }
 
-async function handleOtp(chatId, orderId) {
+async function handleOtp(chatId, messageId, orderId) {
   try {
     const order = await sms.getOrder(orderId);
     if (order.otp_code) {
-      await tg.sendMessage(
+      await respond(
         chatId,
+        messageId,
         `OTP WhatsApp:\n\nNomor: +${order.phone_number}\nKode: ${order.otp_code}\nOrder ID: ${order.id}`,
         orderButtons(orderId, true),
       );
     } else {
-      await tg.sendMessage(
+      await respond(
         chatId,
+        messageId,
         `OTP belum masuk. Status: ${order.status}. Kedaluwarsa: ${order.expires_at}`,
         orderButtons(orderId, false),
       );
     }
   } catch (err) {
-    await tg.sendMessage(chatId, `Gagal cek OTP: ${errorText(err)}`, mainKeyboard);
+    await respond(chatId, messageId, `Gagal cek OTP: ${errorText(err)}`);
   }
 }
 
-async function handleCancel(chatId, orderId) {
+async function handleCancel(chatId, messageId, orderId) {
   try {
     await sms.cancelOrder(orderId);
     await db.updateOrder(orderId, { status: "CANCELED" }).catch((e) => log("db update error", errorText(e)));
-    await tg.sendMessage(chatId, `Order ${orderId} dibatalkan. Saldo dikembalikan.`, mainKeyboard);
+    await respond(chatId, messageId, `Order ${orderId} dibatalkan. Saldo dikembalikan.`);
   } catch (err) {
-    await tg.sendMessage(chatId, `Gagal cancel order ${orderId}: ${errorText(err)}`, orderButtons(orderId));
+    await respond(chatId, messageId, `Gagal cancel order ${orderId}: ${errorText(err)}`, orderButtons(orderId));
   }
 }
 
-async function handleFinish(chatId, orderId) {
+async function handleFinish(chatId, messageId, orderId) {
   try {
     await sms.finishOrder(orderId);
     await db.updateOrder(orderId, { status: "COMPLETED" }).catch((e) => log("db update error", errorText(e)));
-    await tg.sendMessage(chatId, `Order ${orderId} ditandai selesai.`, mainKeyboard);
+    await respond(chatId, messageId, `Order ${orderId} ditandai selesai.`);
   } catch (err) {
-    await tg.sendMessage(chatId, `Gagal finish order ${orderId}: ${errorText(err)}`, mainKeyboard);
+    await respond(chatId, messageId, `Gagal finish order ${orderId}: ${errorText(err)}`);
   }
 }
 
@@ -280,16 +299,17 @@ async function handleUpdate(update) {
       return;
     }
     await tg.answerCallbackQuery(cq.id);
+    const messageId = cq.message?.message_id;
     const [cmd, arg] = String(cq.data || "").split(":");
 
-    if (cmd === "buy_wa") return handleBuy(chatId);
-    if (cmd === "balance") return handleBalance(chatId);
-    if (cmd === "active") return handleActive(chatId);
-    if (cmd === "history") return handleHistory(chatId);
-    if (cmd === "menu") return sendMenu(chatId);
-    if (cmd === "otp" && arg) return handleOtp(chatId, Number(arg));
-    if (cmd === "cancel" && arg) return handleCancel(chatId, Number(arg));
-    if (cmd === "finish" && arg) return handleFinish(chatId, Number(arg));
+    if (cmd === "buy_wa") return handleBuy(chatId, messageId);
+    if (cmd === "balance") return handleBalance(chatId, messageId);
+    if (cmd === "active") return handleActive(chatId, messageId);
+    if (cmd === "history") return handleHistory(chatId, messageId);
+    if (cmd === "menu") return sendMenu(chatId, "Pilih menu:", messageId);
+    if (cmd === "otp" && arg) return handleOtp(chatId, messageId, Number(arg));
+    if (cmd === "cancel" && arg) return handleCancel(chatId, messageId, Number(arg));
+    if (cmd === "finish" && arg) return handleFinish(chatId, messageId, Number(arg));
     return;
   }
 
