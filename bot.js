@@ -92,7 +92,7 @@ function rupiah(n) {
 function menuKeyboard(role) {
   const rows = [
     [
-      { text: "🛒 Beli OTP WA", callback_data: "buy_wa" },
+      { text: "🛒 Beli OTP", callback_data: "buy_wa" },
       { text: "📋 Order Aktif", callback_data: "active" },
     ],
     [
@@ -172,7 +172,7 @@ async function buildMenuText(user) {
     `◦ ${sc("saldo")}: ${saldo}`,
     ``,
     `*${sc("list menu")}*`,
-    `◦ 🛒 ${sc("beli otp wa")}`,
+    `◦ 🛒 ${sc("beli otp")}`,
     `◦ 💰 ${sc("cek saldo")}`,
     `◦ 📋 ${sc("order aktif")}`,
     `◦ 🧾 ${sc("riwayat")}`,
