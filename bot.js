@@ -156,6 +156,10 @@ async function buildMenuText(user) {
     const fresh = await db.getUser(user.userId).catch(() => null);
     const n = Number(fresh ? fresh.balance : user.balance ?? 0);
     saldo = `💰 Saldo Reseller: ${rupiah(n)} (${n} + 0)`;
+  } else {
+    const fresh = await db.getUser(user.userId).catch(() => null);
+    const n = Number(fresh ? fresh.balance : 0);
+    saldo = `💰 Saldo Owner (Deposit): ${rupiah(n)} (${n} + 0)`;
   }
   return [
     `*— 🤖 ${sc("informations")}*`,
