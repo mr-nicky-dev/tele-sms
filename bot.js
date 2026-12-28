@@ -118,11 +118,10 @@ async function buildMenuText() {
     log("menu balance error", errorText(err));
   }
   return [
-    `*— 🤖 ${sc("elaina informations")}*`,
+    `*— 🤖 ${sc("informations")}*`,
     `┌  ◦ ${sc("prefix")}: /`,
     `│  ◦ ${sc("version")}: 1.0`,
     `│  ◦ ${sc("total fitur")}: 5`,
-    `│  ◦ ${sc("nama bot")}: Elaina Asisten`,
     `│  ◦ ${sc("saldo")}: ${saldo}`,
     `└  ◦ ${sc("type")}: Node.js (ESM)`,
     ``,
@@ -132,8 +131,7 @@ async function buildMenuText() {
     `📋 ${sc("order aktif")}`,
     `🧾 ${sc("riwayat order")}`,
     ``,
-    `> © Elaina Asisten - 2026`,
-    `© Elaina Asisten`,
+    `> © 2026`,
   ].join("\n");
 }
 
