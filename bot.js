@@ -479,14 +479,39 @@ function depositButtons(txnId) {
 async function loadGopaySession() {
   try {
     const session = await db.getGopaySession();
-    if (session?.tokens?.accessToken && session.merchantId && session.staticQris) {
-      gopay = new GopayClient({
+    if (session?.tokens?.accessToken) {
+      const client = new GopayClient({
         session,
         onSessionUpdate: async (s) => {
           await db.saveGopaySession(s).catch((e) => log("save gopay session error", errorText(e)));
         },
       });
-      return true;
+      // Token tersimpan tapi merchant/QRIS belum ada: lengkapi otomatis tanpa login ulang.
+      if (!session.merchantId || !session.staticQris) {
+        try {
+          const merchants = await client.searchMerchants();
+          const chosen =
+            (process.env.GOPAY_MERCHANT_ID && merchants.find((m) => m.id === process.env.GOPAY_MERCHANT_ID)) ||
+            merchants.find((m) => m.qrString) ||
+            merchants[0];
+          if (chosen) {
+            const detail = await client.getMerchant(chosen.id);
+            const qrString = detail.qrString || chosen.qrString;
+            if (qrString) {
+              client.session.merchantId = chosen.id;
+              client.session.staticQris = qrString;
+              await db.saveGopaySession(client.exportSession());
+            }
+          }
+        } catch (err) {
+          log("lengkapi session gopay error", errorText(err));
+        }
+      }
+      const saved = client.session;
+      if (saved.merchantId && saved.staticQris) {
+        gopay = client;
+        return true;
+      }
     }
   } catch (err) {
     log("load gopay session error", errorText(err));
@@ -796,6 +821,8 @@ async function handleGopayLoginInput(chatId, text) {
           staticQris: null,
         },
       });
+      // Simpan token segera supaya tidak perlu login ulang kalau proses berikutnya gagal.
+      await db.saveGopaySession(client.exportSession()).catch((e) => log("save token gopay error", errorText(e)));
       const merchants = await client.searchMerchants();
       if (!merchants.length) throw new Error("Tidak ada merchant yang bisa diakses.");
       const preferred =
