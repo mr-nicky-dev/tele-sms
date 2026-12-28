@@ -42,12 +42,12 @@ async function main() {
   const phone = process.argv[2] || process.env.GOPAY_PHONE || (await ask("Nomor HP merchant (contoh 08123456789): "));
   if (!phone) throw new Error("Nomor HP wajib diisi.");
 
+  const deviceId = randomUUID();
   console.log(`Mengirim OTP ke ${phone}...`);
-  const { otpToken } = await requestOtp(phone);
+  const { otpToken } = await requestOtp(phone, deviceId);
   const otp = await ask("Masukkan OTP: ");
   if (!otp) throw new Error("OTP wajib diisi.");
 
-  const deviceId = randomUUID();
   const tokens = await verifyOtp({ otp, otpToken, deviceId });
   console.log("Login berhasil.");
 

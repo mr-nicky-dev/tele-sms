@@ -795,8 +795,9 @@ async function handleGopayLoginInput(chatId, text) {
   if (!gopayLogin) return false;
   if (gopayLogin.step === "phone") {
     try {
-      const { otpToken } = await requestOtp(text);
-      gopayLogin = { step: "otp", phone: text, otpToken, deviceId: randomUUID() };
+      const deviceId = randomUUID();
+      const { otpToken } = await requestOtp(text, deviceId);
+      gopayLogin = { step: "otp", phone: text, otpToken, deviceId };
       await sendPhotoView(
         chatId,
         `OTP dikirim ke ${text}.\nKirim kode OTP dari SMS/WhatsApp GoPay.\nKetik /batal untuk batal.`,
