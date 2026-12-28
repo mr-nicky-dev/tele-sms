@@ -155,11 +155,11 @@ async function buildMenuText(user) {
   if (user.role === "reseller") {
     const fresh = await db.getUser(user.userId).catch(() => null);
     const n = Number(fresh ? fresh.balance : user.balance ?? 0);
-    saldo = `💰 Saldo Reseller: ${rupiah(n)} (${n} + 0)`;
+    saldo = rupiah(n);
   } else {
     const fresh = await db.getUser(user.userId).catch(() => null);
     const n = Number(fresh ? fresh.balance : 0);
-    saldo = `💰 Saldo Owner (Deposit): ${rupiah(n)} (${n} + 0)`;
+    saldo = rupiah(n);
   }
   return [
     `*— 🤖 ${sc("informations")}*`,
@@ -355,7 +355,7 @@ async function handleBalance(ctx) {
     await respond(
       userId,
       messageId,
-      `Saldo Owner (Deposit): ${rupiah(n)} (${n} + 0)\n\nUntuk saldo SMSCode, pakai /sms-saldo.`,
+      `Saldo Owner: ${rupiah(n)}\n\nUntuk saldo SMSCode, pakai /sms-saldo.`,
       kb,
       isPhoto,
     );
@@ -366,7 +366,7 @@ async function handleBalance(ctx) {
   await respond(
     userId,
     messageId,
-    `Saldo Reseller: ${rupiah(n)} (${n} + 0)\n\nTekan 💳 Deposit untuk menambah saldo.`,
+    `Saldo Reseller: ${rupiah(n)}\n\nTekan 💳 Deposit untuk menambah saldo.`,
     kb,
     isPhoto,
   );
@@ -381,7 +381,7 @@ async function handleSmsBalance(ctx) {
   const kb = menuKeyboard(role);
   try {
     const data = await sms.getBalance();
-    await respond(userId, messageId, `Saldo SMSCode: ${rupiah(data.balance)} (${data.balance} IDR)`, kb, isPhoto);
+    await respond(userId, messageId, `Saldo SMSCode: ${rupiah(data.balance)}`, kb, isPhoto);
   } catch (err) {
     await respond(userId, messageId, `Gagal cek saldo SMSCode: ${errorText(err)}`, kb, isPhoto);
   }
@@ -646,11 +646,11 @@ async function finishDeposit(txnId, providerTxId) {
   const text = isOwner
     ? `✅ *Deposit tes owner berhasil!*\n\n` +
       `Nominal diterima: ${rupiah(res.amount)}\n` +
-      `Saldo owner (deposit): ${rupiah(res.balance ?? 0)} (${res.balance ?? 0} + 0)\n` +
+      `Saldo owner: ${rupiah(res.balance ?? 0)}\n` +
       `Pembayaran QRIS terdeteksi otomatis.`
     : `✅ *Deposit berhasil!*\n\n` +
       `Nominal masuk: ${rupiah(res.amount)}\n` +
-      `Saldo reseller kamu: ${rupiah(res.balance)} (${res.balance} + 0)`;
+      `Saldo reseller kamu: ${rupiah(res.balance)}`;
   try {
     await sendPhotoView(res.userId, text, menuKeyboard(isOwner ? "owner" : "reseller"));
   } catch (err) {
