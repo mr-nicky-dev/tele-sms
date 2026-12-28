@@ -6,7 +6,8 @@
   "main": "bot.js",
   "scripts": {
     "start": "node bot.js",
-    "gopay:login": "node scripts/gopay-login.js"
+    "gopay:login": "node scripts/gopay-login.js",
+    "gopay:cookie": "node scripts/gopay-cookie.js"
   },
   "dependencies": {
     "pg": "^8.23.1",

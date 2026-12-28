@@ -20,6 +20,15 @@ npm run gopay:login
 Login memakai nomor HP merchant (`GOPAY_PHONE`) dan OTP. Session, `merchantId`, dan
 QRIS statis outlet disimpan di tabel `nokos_gopay_session`.
 
+Alternatif tanpa OTP: impor cookie hasil export browser dari portal GoFood Merchant
+(file Netscape cookie, berisi `access_token` dan `refresh_token`):
+
+```bash
+npm run gopay:cookie -- /path/cookies.txt
+```
+
+File cookie berisi kredensial. Jangan di-commit dan hapus setelah diimpor.
+
 Opsional: `GOPAY_PHONE`, `GOPAY_MERCHANT_ID`, `WA_PRODUCT_ID` (default `1369211578`),
 `OTP_POLL_MS` (default `5000`), `DEPOSIT_POLL_MS` (default `5000`),
 `DEPOSIT_EXPIRY_MS` (default `300000`),
@@ -64,6 +73,21 @@ User lain yang chat bot akan mendapat pesan "Akses ditolak".
 
 Catatan: sistem ini memakai endpoint tidak resmi portal GoFood Merchant
 (login OTP, merchant search, feed transaksi). Pakai hanya dengan akun merchant sendiri.
+
+### Cara verifikasi pembayaran QRIS
+
+Portal GoFood Merchant tidak punya webhook pembayaran. Status pembayaran dicek dari
+feed transaksi merchant (`GET api.gojekapi.com/merchant-analytics/v2/merchants/transactions`)
+yang dipakai portal sendiri. Feed hanya memberi nominal dan waktu transaksi, bukan
+referensi deposit. Karena itu:
+
+- Setiap deposit diberi nominal unik (`amount + offset`), jadi satu nominal mewakili
+  satu deposit.
+- Transaksi dianggap cocok jika `status` = `SETTLEMENT`/`CAPTURE`, `gross_amount`
+  (dibagi 100) sama dengan nominal unik, dan `transaction_time` berada di antara
+  `created_at - 60s` dan `expired_at + 60s`.
+- `provider_tx_id` diberi unique index, jadi satu transaksi tidak bisa melunasi dua deposit.
+- Tombol "Cek Status" menjalankan pengecekan yang sama secara manual.
 
 ## Perintah dan tombol
 
