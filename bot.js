@@ -971,6 +971,8 @@ async function handleUpdate(update) {
     await handleDepositPrompt({ userId: chatId, role: user.role });
   } else if (text.startsWith("/gopay")) {
     await handleGopayStatus({ userId: chatId, role: user.role });
+  } else if (text.startsWith("/login")) {
+    await startGopayLogin({ userId: chatId, role: user.role });
   } else {
     await sendMenu(user);
   }
