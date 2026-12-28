@@ -30,7 +30,8 @@ const TELE_TOKEN = process.env.TELE_TOKEN;
 const OWNER_ID = Number(process.env.OWNER_ID);
 const NOKOS_API = process.env.NOKOS_API;
 const DB_NOKOS = process.env.DB_NOKOS;
-const WA_PRODUCT_ID = Number(process.env.WA_PRODUCT_ID || 1369211578);
+const WA_PRODUCT_ID = Number(process.env.WA_PRODUCT_ID || 1369093714);
+const WA_PRICE = Number(process.env.WA_PRICE || 3000);
 const WA_COUNTRY_ID = 7;
 const WA_PLATFORM_ID = 1;
 const POLL_MS = Number(process.env.OTP_POLL_MS || 5000);
@@ -203,7 +204,7 @@ async function handleBuy(ctx) {
       await respond(userId, messageId, `Produk ${WA_PRODUCT_ID} sedang tidak tersedia di katalog. Coba lagi nanti.`, kb, isPhoto);
       return;
     }
-    price = Number(product.price);
+    price = WA_PRICE;
   } catch (err) {
     await respond(userId, messageId, `Gagal cek katalog: ${errorText(err)}`, kb, isPhoto);
     return;
@@ -249,17 +250,10 @@ async function handleBuy(ctx) {
     return;
   }
 
-  // Sesuaikan saldo reseller jika harga aktual beda dengan harga katalog.
-  if (role === "reseller" && price !== null) {
-    const diff = price - Number(order.amount);
-    if (diff !== 0) {
-      await db.adjustBalance(userId, diff).catch((e) => log("adjust error", errorText(e)));
-    }
-  }
-
+  // Saldo reseller dipotong sesuai harga jual bot (WA_PRICE), bukan harga katalog.
   const text =
     `Nomor WhatsApp Indonesia kamu:\n+${order.phone_number}\n\n` +
-    `Order ID: ${order.id}\nHarga: ${order.amount} IDR\n` +
+    `Order ID: ${order.id}\nHarga: ${rupiah(role === "reseller" ? price : Number(order.amount))}\n` +
     `Kedaluwarsa: ${order.expires_at}\nStatus: ${order.status}\n\n` +
     `Saya pantau OTP otomatis. Bisa juga tekan "Cek OTP".`;
 

@@ -31,7 +31,7 @@ npm run gopay:cookie -- /path/cookies.txt
 
 File cookie berisi kredensial. Jangan di-commit dan hapus setelah diimpor.
 
-Opsional: `GOPAY_PHONE`, `GOPAY_MERCHANT_ID`, `WA_PRODUCT_ID` (default `1369211578`),
+Opsional: `GOPAY_PHONE`, `GOPAY_MERCHANT_ID`, `WA_PRODUCT_ID` (default `1369093714`), `WA_PRICE` (harga jual OTP WA ke reseller, default `3000`),
 `OTP_POLL_MS` (default `5000`), `DEPOSIT_POLL_MS` (default `5000`),
 `DEPOSIT_EXPIRY_MS` (default `300000`),
 `DB_POOLER_HOST` (default `aws-0-us-east-2.pooler.supabase.com`),
@@ -55,7 +55,7 @@ Butuh Node.js 22+. Dependensi: `pg`, `qrcode`.
   Angka saldo SMSCode tidak ditampilkan di menu atau tombol Cek Saldo. Owner cek lewat `/sms-saldo` (khusus owner).
 - Saldo owner deposit: disimpan di `nokos_users` (role `owner`), bertambah saat owner deposit QRIS. `/saldo` dan tombol Cek Saldo owner menampilkan saldo ini.
 - Saldo reseller: saldo di tabel `nokos_users`, diisi lewat deposit QRIS GoPay Merchant.
-  Saat reseller membeli, saldo reseller dipotong sebesar harga produk.
+  Saat reseller membeli, saldo reseller dipotong sebesar `WA_PRICE` (default Rp3.000), bukan harga katalog SMSCode. Owner memakai saldo SMSCode.
 
 Reseller hanya bisa ditambahkan oleh owner:
 
