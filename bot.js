@@ -626,7 +626,10 @@ async function handleDepositAmount(user, amountText) {
       `Scan QRIS ini lalu bayar persis ${rupiah(uniqueAmount)}.\nSaldo masuk otomatis setelah pembayaran diterima.`;
     try {
       const msg = await tg.sendPhotoBuffer(chatId, png, text, depositButtons(txnId));
-      if (msg?.message_id) photoMessages.add(msg.message_id);
+      if (msg?.message_id) {
+        photoMessages.add(msg.message_id);
+        await db.setDepositQrMessage(txnId, msg.message_id).catch((e) => log("save qr msg error", errorText(e)));
+      }
     } catch (err) {
       log("send qr photo error", errorText(err));
       await tg.sendMessage(chatId, text, depositButtons(txnId));
@@ -642,6 +645,12 @@ async function finishDeposit(txnId, providerTxId) {
     return null;
   });
   if (!res) return null;
+  if (res.qrMessageId) {
+    await tg
+      .call("deleteMessage", { chat_id: res.userId, message_id: res.qrMessageId })
+      .catch((e) => log("hapus qr error", errorText(e)));
+    photoMessages.delete(res.qrMessageId);
+  }
   const isOwner = res.userId === OWNER_ID;
   const text = isOwner
     ? `✅ *Deposit tes owner berhasil!*\n\n` +
