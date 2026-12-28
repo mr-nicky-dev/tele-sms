@@ -100,7 +100,7 @@ Contoh respons:
 {
   "success": true,
   "data": [
-    { "id": 6, "code": "ID", "name": "Indonesia", "dial_code": "+62", "emoji": "🇮🇩", "active": true }
+    { "id": 7, "code": "ID", "name": "Indonesia", "dial_code": "+62", "emoji": "🇮🇩", "active": true }
   ]
 }
 ```
@@ -116,8 +116,10 @@ Query parameter:
 Contoh respons:
 
 ```json
-{ "success": true, "data": [ { "id": 3, "code": "wa", "name": "WhatsApp", "active": true } ] }
+{ "success": true, "data": [ { "id": 1, "code": "whatsapp", "name": "WhatsApp", "active": true } ] }
 ```
+
+Catatan: `id` layanan adalah `platform_id`. Di respons nyata, WhatsApp punya `id: 1` dan `code: "whatsapp"`.
 
 ### GET `/catalog/operators`
 
@@ -410,6 +412,48 @@ Pada `PROVIDER_ERROR` untuk create, `details` bisa berisi `cause_counts` (order 
 3. Pakai kode di aplikasi target.
 4. Panggil `finish`.
 5. Jika helper timeout, baca ulang state server. Jika `can_cancel` true, panggil `cancel`. Jika tidak, jangan cancel.
+
+## Catatan lapangan: WhatsApp Indonesia (v1)
+
+Bagian ini berasal dari pemakaian nyata endpoint v1 (bukan dari contoh dokumentasi).
+Pakai v1 kalau ingin nilai uang dalam integer IDR.
+
+### ID yang dipakai
+
+| Data | Nilai |
+| --- | --- |
+| `country_id` Indonesia | `7` |
+| `platform_id` WhatsApp | `1` |
+| `catalog_product_id` WhatsApp Indonesia | `450` |
+| `product_id` pilihan tetap (contoh) | `1369211578` |
+
+Harga `product_id: 1369211578` saat pengujian: 1.674 IDR (bisa berubah).
+`operator_id` kosong (`null`) berarti Any.
+
+Operator yang tersedia untuk Indonesia: `any` (null), Axis (`308`), Indosat (`310`),
+Telkomsel (`312`), Three (`313`), Smartfren (`311`).
+
+### Alur beli dan cek OTP
+
+1. Cek stok dan harga: `GET /v1/catalog/products?country_id=7&platform_id=1&sort=price_asc`.
+2. Buat order: `POST /v1/orders/create` dengan `{"product_id":1369211578,"quantity":1}` dan header `Idempotency-Key`.
+3. Ambil `phone_number` dari `data.orders[0]` (tanpa tanda `+`). Kirim ke pengguna.
+4. Polling `GET /v1/orders/{id}` sampai `status` jadi `OTP_RECEIVED`.
+   Kode ada di `otp_code` (6 digit) dan teks SMS di `otp_message`.
+5. Setelah OTP masuk, panggil `POST /v1/orders/finish` bila perlu. (`cancel` sudah ditutup.)
+
+### Perilaku yang terlihat
+
+- Order yang belum menerima OTP bisa berubah jadi `CANCELED` dengan sendirinya.
+  Saldo yang dipotong dikembalikan penuh. Cek saldo setelah order dibatalkan.
+- `GET /v1/orders/active` tidak berisi `phone_number`, `amount`, dan `otp_code`.
+  Untuk detail itu, panggil `GET /v1/orders/{id}`.
+- Jika `product_id` sudah habis, katalog tidak lagi memuat ID itu.
+  `POST /v1/orders/create` membalas `422 VALIDATION_ERROR` dengan pesan
+  "Product is not available". Tidak ada order dan tidak ada saldo yang dipotong.
+  Sebelum membeli, cek ulang katalog atau tangani error ini.
+- `Idempotency-Key` diterima di v1 dan aman untuk retry dengan key yang sama.
+- `balance` v1 adalah integer IDR, contoh: `{ "currency": "IDR", "balance": 8212 }`.
 
 ## SDK
 
