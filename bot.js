@@ -31,7 +31,11 @@ const OWNER_ID = Number(process.env.OWNER_ID);
 const NOKOS_API = process.env.NOKOS_API;
 const DB_NOKOS = process.env.DB_NOKOS;
 const WA_PRODUCT_ID = Number(process.env.WA_PRODUCT_ID || 1369093714);
-const WA_PRICE = Number(process.env.WA_PRICE || 3000);
+const WA_ID_PRICE_RESELLER = Number(process.env.WA_PRICE || 3000);
+const WA_ID_PRICE_USER = Number(process.env.WA_USER_PRICE || 5000);
+const TAX_RESELLER = 0.1;
+const TAX_USER = 0.3;
+const WA_PAGE_SIZE = 8;
 const WA_COUNTRY_ID = 7;
 const WA_PLATFORM_ID = 1;
 const POLL_MS = Number(process.env.OTP_POLL_MS || 5000);
@@ -99,10 +103,77 @@ function menuKeyboard(role) {
       { text: "💰 Cek Saldo", callback_data: "balance" },
       { text: "🧾 Riwayat", callback_data: "history" },
     ],
+    [{ text: role === "owner" ? "💳 Deposit (Tes)" : "💳 Deposit", callback_data: "deposit" }],
   ];
-  if (role === "reseller") rows.push([{ text: "💳 Deposit", callback_data: "deposit" }]);
-  if (role === "owner") rows.push([{ text: "💳 Deposit (Tes)", callback_data: "deposit" }]);
   return { inline_keyboard: rows };
+}
+
+// Harga jual per role. Indonesia punya harga tetap; negara lain ikut katalog + pajak.
+function calcPrice(role, countryId, catalogPrice) {
+  const base = Number(catalogPrice || 0);
+  if (role === "owner") return { base, tax: 0, total: base };
+  if (Number(countryId) === WA_COUNTRY_ID) {
+    const total = role === "reseller" ? WA_ID_PRICE_RESELLER : WA_ID_PRICE_USER;
+    return { base: total, tax: 0, total };
+  }
+  const rate = role === "reseller" ? TAX_RESELLER : TAX_USER;
+  const tax = Math.round(base * rate);
+  return { base, tax, total: base + tax };
+}
+
+// Cache katalog WhatsApp semua negara: negara -> produk termurah yang tersedia.
+let waCatalog = { at: 0, list: [], byCountry: new Map() };
+const WA_CATALOG_TTL_MS = 5 * 60 * 1000;
+
+async function getWaCatalog(force = false) {
+  if (!force && waCatalog.at && Date.now() - waCatalog.at < WA_CATALOG_TTL_MS) return waCatalog;
+  const [countries, products] = await Promise.all([
+    sms.request("GET", "/catalog/countries"),
+    sms.request("GET", "/catalog/products?platform_id=1&sort=price_asc&limit=10000"),
+  ]);
+  const cMap = new Map((countries || []).map((c) => [Number(c.id), c]));
+  const best = new Map();
+  for (const p of products || []) {
+    if (!p.active || Number(p.available) <= 0) continue;
+    const cid = Number(p.country_id);
+    const c = cMap.get(cid);
+    if (!c || !c.active) continue;
+    if (cid === WA_COUNTRY_ID) {
+      // Indonesia pakai produk yang dikonfigurasi bila tersedia.
+      if (Number(p.id) === WA_PRODUCT_ID) {
+        best.set(cid, p);
+        continue;
+      }
+      const curId = best.get(cid);
+      if (!curId || (Number(curId.id) !== WA_PRODUCT_ID && Number(p.price) < Number(curId.price))) {
+        best.set(cid, p);
+      }
+      continue;
+    }
+    const cur = best.get(cid);
+    if (!cur || Number(p.price) < Number(cur.price)) best.set(cid, p);
+  }
+  const list = [...best.values()].map((p) => {
+    const cid = Number(p.country_id);
+    const c = cMap.get(cid);
+    return {
+      countryId: cid,
+      code: c.code,
+      name: c.name,
+      emoji: c.emoji || "",
+      productId: Number(p.id),
+      catalogPrice: Number(p.price),
+    };
+  });
+  list.sort((a, b) =>
+    a.countryId === WA_COUNTRY_ID
+      ? -1
+      : b.countryId === WA_COUNTRY_ID
+        ? 1
+        : a.catalogPrice - b.catalogPrice || a.name.localeCompare(b.name),
+  );
+  waCatalog = { at: Date.now(), list, byCountry: new Map(list.map((x) => [x.countryId, x])) };
+  return waCatalog;
 }
 
 function orderButtons(orderId, hasOtp = false) {
@@ -117,8 +188,8 @@ function orderButtons(orderId, hasOtp = false) {
 async function resolveUser(userId) {
   if (userId === OWNER_ID) return { userId, role: "owner", balance: null };
   const u = await db.getUser(userId);
-  if (u) return { userId, role: "reseller", balance: u.balance };
-  return null;
+  if (u && u.role === "reseller") return { userId, role: "reseller", balance: u.balance };
+  return { userId, role: "user", balance: u ? u.balance : 0 };
 }
 
 async function sendPhotoView(chatId, text, markup) {
@@ -154,21 +225,13 @@ async function respond(chatId, messageId, text, markup, isPhoto = false) {
 }
 
 async function buildMenuText(user) {
-  let saldo = "-";
-  if (user.role === "reseller") {
-    const fresh = await db.getUser(user.userId).catch(() => null);
-    const n = Number(fresh ? fresh.balance : user.balance ?? 0);
-    saldo = rupiah(n);
-  } else {
-    const fresh = await db.getUser(user.userId).catch(() => null);
-    const n = Number(fresh ? fresh.balance : 0);
-    saldo = rupiah(n);
-  }
+  const fresh = await db.getUser(user.userId).catch(() => null);
+  const n = Number(fresh ? fresh.balance : user.balance ?? 0);
+  const saldo = rupiah(n);
   return [
     `*🤖 ${sc("informations")}*`,
     `◦ ${sc("prefix")}: /`,
     `◦ ${sc("versi")}: 1.0`,
-    `◦ ${sc("fitur")}: ${user.role === "reseller" ? 5 : 4}`,
     `◦ ${sc("saldo")}: ${saldo}`,
     ``,
     `*${sc("list menu")}*`,
@@ -176,7 +239,7 @@ async function buildMenuText(user) {
     `◦ 💰 ${sc("cek saldo")}`,
     `◦ 📋 ${sc("order aktif")}`,
     `◦ 🧾 ${sc("riwayat")}`,
-    ...(user.role === "reseller" || user.role === "owner" ? [`◦ 💳 ${sc("deposit")}`] : []),
+    `◦ 💳 ${sc("deposit")}`,
     ``,
     `> © 2026`,
   ].join("\n");
@@ -187,42 +250,84 @@ async function sendMenu(user, messageId = null, isPhoto = false) {
   return respond(user.userId, messageId, text, menuKeyboard(user.role), isPhoto);
 }
 
-async function handleBuy(ctx) {
+function buyPriceNote(role) {
+  if (role === "owner") return `Harga katalog SMSCode.`;
+  const idPrice = role === "reseller" ? WA_ID_PRICE_RESELLER : WA_ID_PRICE_USER;
+  const tax = role === "reseller" ? "10%" : "30%";
+  return `Indonesia ${rupiah(idPrice)} (tanpa pajak).\nNegara lain: harga katalog + pajak ${tax}.`;
+}
+
+async function handleBuyMenu(ctx, page = 0) {
   const { userId, role, messageId, isPhoto } = ctx;
   const kb = menuKeyboard(role);
-  let price = null;
-
-  // Cek produk masih ada di katalog sebelum beli.
   try {
-    const products = await sms.catalogProducts({
-      country_id: WA_COUNTRY_ID,
-      platform_id: WA_PLATFORM_ID,
-      limit: 1000,
-    });
-    const product = products.find((p) => p.id === WA_PRODUCT_ID);
-    if (!product) {
-      await respond(userId, messageId, `Produk ${WA_PRODUCT_ID} sedang tidak tersedia di katalog. Coba lagi nanti.`, kb, isPhoto);
+    let cat = await getWaCatalog();
+    if (!cat.list.length) cat = await getWaCatalog(true);
+    if (!cat.list.length) {
+      await respond(userId, messageId, "Belum ada produk OTP WhatsApp yang tersedia.", kb, isPhoto);
       return;
     }
-    price = WA_PRICE;
+    const pages = Math.ceil(cat.list.length / WA_PAGE_SIZE);
+    const p = Math.min(Math.max(0, page), pages - 1);
+    const slice = cat.list.slice(p * WA_PAGE_SIZE, p * WA_PAGE_SIZE + WA_PAGE_SIZE);
+    const rows = slice.map((c) => [
+      {
+        text: `${c.emoji} ${c.name} ${rupiah(calcPrice(role, c.countryId, c.catalogPrice).total)}`,
+        callback_data: `buyc:${c.countryId}`,
+      },
+    ]);
+    const nav = [];
+    if (p > 0) nav.push({ text: "⬅️ Sebelumnya", callback_data: `buy_page:${p - 1}` });
+    if (p < pages - 1) nav.push({ text: "Berikutnya ➡️", callback_data: `buy_page:${p + 1}` });
+    if (nav.length) rows.push(nav);
+    rows.push([{ text: "⬅️ Menu", callback_data: "menu" }]);
+    const text =
+      `🛒 *Beli OTP WhatsApp*\n\n` +
+      `${buyPriceNote(role)}\n\n` +
+      `Pilih negara (${p + 1}/${pages}):`;
+    await respond(userId, messageId, text, { inline_keyboard: rows }, isPhoto);
+  } catch (err) {
+    await respond(userId, messageId, `Gagal ambil katalog: ${errorText(err)}`, kb, isPhoto);
+  }
+}
+
+async function handleBuy(ctx, countryId) {
+  const { userId, role, messageId, isPhoto } = ctx;
+  const kb = menuKeyboard(role);
+  let entry = null;
+
+  try {
+    let cat = await getWaCatalog();
+    entry = cat.byCountry.get(Number(countryId));
+    if (!entry) {
+      cat = await getWaCatalog(true);
+      entry = cat.byCountry.get(Number(countryId));
+    }
   } catch (err) {
     await respond(userId, messageId, `Gagal cek katalog: ${errorText(err)}`, kb, isPhoto);
     return;
   }
+  if (!entry) {
+    await respond(userId, messageId, "Produk negara ini sedang tidak tersedia di katalog. Coba lagi nanti.", kb, isPhoto);
+    return;
+  }
 
-  // Reseller: potong saldo reseller dulu.
-  if (role === "reseller") {
-    const sisa = await db.reserveBalance(userId, price).catch((e) => {
+  const price = calcPrice(role, entry.countryId, entry.catalogPrice);
+
+  // Reseller dan user biasa: potong saldo deposit dulu.
+  if (role !== "owner") {
+    const sisa = await db.reserveBalance(userId, price.total).catch((e) => {
       log("reserve error", errorText(e));
       return null;
     });
     if (sisa === null) {
       const u = await db.getUser(userId).catch(() => null);
       const saldo = u ? Number(u.balance) : 0;
+      const label = role === "reseller" ? "Saldo reseller" : "Saldo";
       await respond(
         userId,
         messageId,
-        `Saldo reseller tidak cukup.\nHarga: ${rupiah(price)}\nSaldo: ${rupiah(saldo)}\n\nTekan 💳 Deposit untuk isi saldo.`,
+        `${label} tidak cukup.\nHarga: ${rupiah(price.total)}\nSaldo: ${rupiah(saldo)}\n\nTekan 💳 Deposit untuk isi saldo.`,
         kb,
         isPhoto,
       );
@@ -232,10 +337,10 @@ async function handleBuy(ctx) {
 
   let data;
   try {
-    data = await sms.createOrder(WA_PRODUCT_ID, 1);
+    data = await sms.createOrder(entry.productId, 1);
   } catch (err) {
-    if (role === "reseller" && price !== null) {
-      await db.adjustBalance(userId, price).catch((e) => log("refund error", errorText(e)));
+    if (role !== "owner") {
+      await db.adjustBalance(userId, price.total).catch((e) => log("refund error", errorText(e)));
     }
     await respond(userId, messageId, `Gagal beli nomor: ${errorText(err)}`, kb, isPhoto);
     return;
@@ -243,19 +348,31 @@ async function handleBuy(ctx) {
 
   const order = data.orders?.[0];
   if (!order) {
-    if (role === "reseller" && price !== null) {
-      await db.adjustBalance(userId, price).catch((e) => log("refund error", errorText(e)));
+    if (role !== "owner") {
+      await db.adjustBalance(userId, price.total).catch((e) => log("refund error", errorText(e)));
     }
     await respond(userId, messageId, "Order gagal dibuat.", kb, isPhoto);
     return;
   }
 
-  // Saldo reseller dipotong sesuai harga jual bot (WA_PRICE), bukan harga katalog.
-  const text =
-    `Nomor WhatsApp Indonesia kamu:\n+${order.phone_number}\n\n` +
-    `Order ID: ${order.id}\nHarga: ${rupiah(role === "reseller" ? price : Number(order.amount))}\n` +
-    `Kedaluwarsa: ${order.expires_at}\nStatus: ${order.status}\n\n` +
-    `Saya pantau OTP otomatis. Bisa juga tekan "Cek OTP".`;
+  const lines = [
+    `Nomor WhatsApp ${entry.emoji} ${entry.name} kamu:`,
+    `+${order.phone_number}`,
+    ``,
+    `Order ID: ${order.id}`,
+  ];
+  if (price.tax > 0) {
+    lines.push(`Harga: ${rupiah(price.base)}`);
+    lines.push(`Pajak: ${rupiah(price.tax)}`);
+    lines.push(`Total: ${rupiah(price.total)}`);
+  } else {
+    lines.push(`Harga: ${rupiah(price.total)}`);
+  }
+  lines.push(`Kedaluwarsa: ${order.expires_at}`);
+  lines.push(`Status: ${order.status}`);
+  lines.push(``);
+  lines.push(`Saya pantau OTP otomatis. Bisa juga tekan "Cek OTP".`);
+  const text = lines.join("\n");
 
   try {
     await db.saveOrder({
@@ -358,10 +475,11 @@ async function handleBalance(ctx) {
   }
   const u = await db.getUser(userId).catch(() => null);
   const n = Number(u ? u.balance : 0);
+  const label = role === "reseller" ? "Saldo Reseller" : "Saldo";
   await respond(
     userId,
     messageId,
-    `Saldo Reseller: ${rupiah(n)}\n\nTekan 💳 Deposit untuk menambah saldo.`,
+    `${label}: ${rupiah(n)}\n\nTekan 💳 Deposit untuk menambah saldo.`,
     kb,
     isPhoto,
   );
@@ -388,7 +506,7 @@ async function handleActive(ctx) {
   try {
     const orders = await sms.activeOrders();
     let list = orders;
-    if (role === "reseller") {
+    if (role !== "owner") {
       const ids = new Set(await db.listOrderIdsByChat(userId, ["ACTIVE", "OTP_RECEIVED"]));
       list = orders.filter((o) => ids.has(o.id));
     }
@@ -665,7 +783,7 @@ async function handleDepositAmount(user, amountText) {
 }
 
 async function finishDeposit(txnId, providerTxId) {
-  const res = await db.completeDeposit(txnId, providerTxId).catch((e) => {
+  const res = await db.completeDeposit(txnId, providerTxId, "user").catch((e) => {
     log("completeDeposit error", errorText(e));
     return null;
   });
@@ -677,6 +795,10 @@ async function finishDeposit(txnId, providerTxId) {
     photoMessages.delete(res.qrMessageId);
   }
   const isOwner = res.userId === OWNER_ID;
+  if (isOwner) await db.setUserRole(res.userId, "owner").catch((e) => log("set owner role error", errorText(e)));
+  const u = await db.getUser(res.userId).catch(() => null);
+  const role = isOwner ? "owner" : u?.role === "reseller" ? "reseller" : "user";
+  const saldoLabel = role === "reseller" ? "Saldo reseller kamu" : "Saldo kamu";
   const text = isOwner
     ? `✅ *Deposit tes owner berhasil!*\n\n` +
       `Nominal diterima: ${rupiah(res.amount)}\n` +
@@ -684,9 +806,9 @@ async function finishDeposit(txnId, providerTxId) {
       `Pembayaran QRIS terdeteksi otomatis.`
     : `✅ *Deposit berhasil!*\n\n` +
       `Nominal masuk: ${rupiah(res.amount)}\n` +
-      `Saldo reseller kamu: ${rupiah(res.balance)}`;
+      `${saldoLabel}: ${rupiah(res.balance)}`;
   try {
-    await sendPhotoView(res.userId, text, menuKeyboard(isOwner ? "owner" : "reseller"));
+    await sendPhotoView(res.userId, text, menuKeyboard(role));
   } catch (err) {
     log("deposit notify error", errorText(err));
   }
@@ -955,10 +1077,6 @@ async function handleUpdate(update) {
     const cq = update.callback_query;
     const chatId = cq.message?.chat?.id;
     const user = await resolveUser(Number(cq.from?.id));
-    if (!user) {
-      await tg.answerCallbackQuery(cq.id, "Akses ditolak");
-      return;
-    }
     await tg.answerCallbackQuery(cq.id);
     const ctx = {
       userId: chatId,
@@ -969,7 +1087,9 @@ async function handleUpdate(update) {
     const [cmd, arg] = String(cq.data || "").split(":");
     log("callback", cmd, user.role, chatId);
 
-    if (cmd === "buy_wa") return handleBuy(ctx);
+    if (cmd === "buy_wa") return handleBuyMenu(ctx);
+    if (cmd === "buy_page") return handleBuyMenu(ctx, Number(arg) || 0);
+    if (cmd === "buyc" && arg) return handleBuy(ctx, Number(arg));
     if (cmd === "balance") return handleBalance(ctx);
     if (cmd === "active") return handleActive(ctx);
     if (cmd === "history") return handleHistory(ctx);
@@ -988,10 +1108,6 @@ async function handleUpdate(update) {
   if (!msg || !msg.text) return;
   const chatId = msg.chat.id;
   const user = await resolveUser(Number(msg.from?.id));
-  if (!user) {
-    await tg.sendMessage(chatId, "Akses ditolak. Minta owner menambahkan kamu sebagai reseller.");
-    return;
-  }
   const text = msg.text.trim();
 
   if (awaitingDeposit.has(user.userId)) {
@@ -1022,7 +1138,7 @@ async function handleUpdate(update) {
   if (text.startsWith("/start") || text.startsWith("/menu")) {
     await sendMenu(user);
   } else if (text.startsWith("/beli")) {
-    await handleBuy({ userId: chatId, role: user.role });
+    await handleBuyMenu({ userId: chatId, role: user.role });
   } else if (text.startsWith("/saldo")) {
     await handleBalance({ userId: chatId, role: user.role });
   } else if (text.startsWith("/sms-saldo")) {

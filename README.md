@@ -49,13 +49,21 @@ npm start
 
 Butuh Node.js 22+. Dependensi: `pg`, `qrcode`.
 
-## Dua jenis saldo
+## Saldo dan role
 
-- Saldo owner: saldo SMSCode (`GET /balance`), dipakai saat owner membeli nomor.
-  Angka saldo SMSCode tidak ditampilkan di menu atau tombol Cek Saldo. Owner cek lewat `/sms-saldo` (khusus owner).
-- Saldo owner deposit: disimpan di `nokos_users` (role `owner`), bertambah saat owner deposit QRIS. `/saldo` dan tombol Cek Saldo owner menampilkan saldo ini.
-- Saldo reseller: saldo di tabel `nokos_users`, diisi lewat deposit QRIS GoPay Merchant.
-  Saat reseller membeli, saldo reseller dipotong sebesar `WA_PRICE` (default Rp3.000), bukan harga katalog SMSCode. Owner memakai saldo SMSCode.
+- Owner: saldo SMSCode (`GET /balance`), dipakai saat owner membeli nomor. Angka saldo SMSCode hanya bisa dicek lewat `/sms-saldo` (khusus owner). Owner juga punya saldo deposit di `nokos_users` (role `owner`) yang tampil di `/saldo`.
+- Reseller: saldo deposit di `nokos_users` (role `reseller`).
+- User biasa: semua user Telegram lain (role `user`), bisa memakai bot dan deposit QRIS mulai Rp5.000.
+
+Semua role non-owner membeli nomor dengan memotong saldo deposit. Harga OTP WhatsApp:
+
+| Role | Indonesia | Negara lain |
+| --- | --- | --- |
+| Owner | harga katalog SMSCode | harga katalog SMSCode |
+| Reseller | `WA_PRICE` (default Rp3.000), tanpa pajak | harga katalog + pajak 10% |
+| User biasa | `WA_USER_PRICE` (default Rp5.000), tanpa pajak | harga katalog + pajak 30% |
+
+Pajak dibulatkan ke rupiah terdekat (`Math.round`). Daftar negara WA diambil dari katalog SMSCode (semua negara yang punya produk aktif dan stok > 0).
 
 Reseller hanya bisa ditambahkan oleh owner:
 
@@ -63,11 +71,9 @@ Reseller hanya bisa ditambahkan oleh owner:
 - `/delreseller <user_id>`
 - `/listreseller`
 
-User lain yang chat bot akan mendapat pesan "Akses ditolak".
+## Deposit (sistem sendiri, QRIS GoPay Merchant)
 
-## Deposit reseller (sistem sendiri, QRIS GoPay Merchant)
-
-1. Reseller tekan tombol 💳 Deposit dan kirim nominal (Rp5.000 – Rp10.000.000). Owner bisa tekan 💳 Deposit (Tes) dengan minimal Rp1 untuk tes.
+1. Reseller atau user biasa tekan tombol 💳 Deposit dan kirim nominal (Rp5.000 – Rp10.000.000). Owner bisa tekan 💳 Deposit (Tes) dengan minimal Rp1 untuk tes.
 2. Bot memilih nominal unik (nominal + offset 1–999), membuat QRIS dinamis dari
    QRIS statis outlet, lalu mengirim gambar QR + nominal yang harus dibayar persis.
 3. Bot polling feed transaksi merchant tiap 5 detik (`lib/gopay.js`, data dari
@@ -98,14 +104,14 @@ referensi deposit. Karena itu:
 - `/start` atau `/menu` — tampilkan menu tombol dengan foto menu.
   Semua tampilan menu (saldo, order aktif, riwayat, beli, OTP) memakai foto yang sama.
   Saat tombol ditekan, caption foto diganti dengan isi menu yang dipilih.
-- Tombol "🛒 Beli OTP WhatsApp Indonesia" — beli nomor, lalu bot kirim nomor dan memantau OTP.
+- Tombol "🛒 Beli OTP" — pilih negara dari daftar (8 per halaman), lalu bot beli nomor dan memantau OTP.
 - Tombol "🔄 Cek OTP", "❌ Cancel", "✅ Selesai" — aksi per order.
 - Tombol "💰 Cek Saldo", "📋 Order Aktif", dan "🧾 Riwayat Order" (dari tabel `nokos_orders`).
 - `/beli`, `/saldo`, `/aktif`, `/riwayat` — versi teks.
 - `/saldo` — reseller melihat saldo deposit; owner melihat saldo owner deposit.
 - `/sms-saldo` — cek saldo SMSCode, khusus owner. User lain ditolak.
 
-Hanya owner (`OWNER_ID`) dan reseller yang ditambahkan owner yang bisa memakai bot.
+Semua user Telegram bisa memakai bot; role reseller diberikan owner lewat `/addreseller`.
 
 ## Dokumentasi API
 
