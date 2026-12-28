@@ -90,15 +90,17 @@ function rupiah(n) {
 
 function menuKeyboard(role) {
   const rows = [
-    [{ text: "🛒 Beli OTP WhatsApp Indonesia", callback_data: "buy_wa" }],
+    [
+      { text: "🛒 Beli OTP WA", callback_data: "buy_wa" },
+      { text: "📋 Order Aktif", callback_data: "active" },
+    ],
     [
       { text: "💰 Cek Saldo", callback_data: "balance" },
-      { text: "📋 Order Aktif", callback_data: "active" },
+      { text: "🧾 Riwayat", callback_data: "history" },
     ],
   ];
   if (role === "reseller") rows.push([{ text: "💳 Deposit", callback_data: "deposit" }]);
   if (role === "owner") rows.push([{ text: "💳 Deposit (Tes)", callback_data: "deposit" }]);
-  rows.push([{ text: "🧾 Riwayat Order", callback_data: "history" }]);
   return { inline_keyboard: rows };
 }
 
@@ -162,19 +164,18 @@ async function buildMenuText(user) {
     saldo = rupiah(n);
   }
   return [
-    `*— 🤖 ${sc("informations")}*`,
-    `┌  ◦ ${sc("prefix")}: /`,
-    `│  ◦ ${sc("version")}: 1.0`,
-    `│  ◦ ${sc("total fitur")}: ${user.role === "reseller" ? 6 : 5}`,
-    `│  ◦ ${sc("saldo")}: ${saldo}`,
-    `└  ◦ ${sc("type")}: Node.js (ESM)`,
+    `*🤖 ${sc("informations")}*`,
+    `◦ ${sc("prefix")}: /`,
+    `◦ ${sc("versi")}: 1.0`,
+    `◦ ${sc("fitur")}: ${user.role === "reseller" ? 5 : 4}`,
+    `◦ ${sc("saldo")}: ${saldo}`,
     ``,
-    `*LIST MENU*`,
-    `🛒 ${sc("beli otp whatsapp indonesia")}`,
-    `💰 ${sc("cek saldo")}`,
-    `📋 ${sc("order aktif")}`,
-    ...(user.role === "reseller" ? [`💳 ${sc("deposit")}`] : []),
-    `🧾 ${sc("riwayat order")}`,
+    `*${sc("list menu")}*`,
+    `◦ 🛒 ${sc("beli otp wa")}`,
+    `◦ 💰 ${sc("cek saldo")}`,
+    `◦ 📋 ${sc("order aktif")}`,
+    `◦ 🧾 ${sc("riwayat")}`,
+    ...(user.role === "reseller" || user.role === "owner" ? [`◦ 💳 ${sc("deposit")}`] : []),
     ``,
     `> © 2026`,
   ].join("\n");
