@@ -762,7 +762,7 @@ async function startGopayLogin(ctx) {
   await respond(
     userId,
     messageId,
-    `🔐 *Login GoPay Merchant*\nKirim nomor HP merchant (contoh 08123456789).\nKetik /batal untuk batal.`,
+    `🔐 *Login GoPay Merchant*\nKirim nomor HP merchant (contoh 85649689059, tanpa 08/62).\nKetik /batal untuk batal.`,
     gopayKeyboard(),
     isPhoto,
   );

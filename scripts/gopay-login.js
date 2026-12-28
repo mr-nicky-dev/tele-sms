@@ -1,5 +1,5 @@
 // Login GoPay Merchant (portal GoFood Merchant) via OTP dan simpan session ke DB.
-// Jalankan: npm run gopay:login   (atau: node scripts/gopay-login.js 08123456789)
+// Jalankan: npm run gopay:login   (atau: node scripts/gopay-login.js 85649689059)
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import readline from "node:readline/promises";
@@ -39,7 +39,7 @@ async function ask(question) {
 }
 
 async function main() {
-  const phone = process.argv[2] || process.env.GOPAY_PHONE || (await ask("Nomor HP merchant (contoh 08123456789): "));
+  const phone = process.argv[2] || process.env.GOPAY_PHONE || (await ask("Nomor HP merchant (contoh 85649689059): "));
   if (!phone) throw new Error("Nomor HP wajib diisi.");
 
   const deviceId = randomUUID();
