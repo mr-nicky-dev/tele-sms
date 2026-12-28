@@ -30,6 +30,7 @@ Butuh Node.js 22+. Dependensi: `pg`.
 ## Perintah dan tombol
 
 - `/start` atau `/menu` — tampilkan menu tombol dengan foto menu.
+  Semua tampilan menu (saldo, order aktif, riwayat, beli, OTP) memakai foto yang sama.
   Saat tombol ditekan, caption foto diganti dengan isi menu yang dipilih.
 - Tombol "🛒 Beli OTP WhatsApp Indonesia" — beli nomor, lalu bot kirim nomor dan memantau OTP.
 - Tombol "🔄 Cek OTP", "❌ Cancel", "✅ Selesai" — aksi per order.
