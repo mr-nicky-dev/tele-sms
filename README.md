@@ -65,7 +65,7 @@ User lain yang chat bot akan mendapat pesan "Akses ditolak".
 
 ## Deposit reseller (sistem sendiri, QRIS GoPay Merchant)
 
-1. Reseller tekan tombol 💳 Deposit dan kirim nominal (Rp1.000 – Rp10.000.000).
+1. Reseller tekan tombol 💳 Deposit dan kirim nominal (Rp5.000 – Rp10.000.000). Owner bisa tekan 💳 Deposit (Tes) dengan minimal Rp1 untuk tes.
 2. Bot memilih nominal unik (nominal + offset 1–999), membuat QRIS dinamis dari
    QRIS statis outlet, lalu mengirim gambar QR + nominal yang harus dibayar persis.
 3. Bot polling feed transaksi merchant tiap 5 detik (`lib/gopay.js`, data dari

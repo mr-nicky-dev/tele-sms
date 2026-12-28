@@ -38,8 +38,13 @@ const DEPOSIT_POLL_MS = Number(process.env.DEPOSIT_POLL_MS || 5000);
 const DEPOSIT_EXPIRY_MS = Number(process.env.DEPOSIT_EXPIRY_MS || 5 * 60 * 1000);
 const CLOCK_SKEW_MS = 60000;
 const MENU_IMAGE_URL = process.env.MENU_IMAGE_URL || "https://files.catbox.moe/pehvp4.jpeg";
-const DEPOSIT_MIN = 1000;
+const DEPOSIT_MIN = 5000;
+const DEPOSIT_MIN_OWNER = 1;
 const DEPOSIT_MAX = 10000000;
+
+function depositMin(role) {
+  return role === "owner" ? DEPOSIT_MIN_OWNER : DEPOSIT_MIN;
+}
 
 if (!TELE_TOKEN || !OWNER_ID || !NOKOS_API || !DB_NOKOS) {
   console.error("Isi TELE_TOKEN, OWNER_ID, NOKOS_API, dan DB_NOKOS di .env dulu.");
@@ -92,6 +97,7 @@ function menuKeyboard(role) {
     ],
   ];
   if (role === "reseller") rows.push([{ text: "💳 Deposit", callback_data: "deposit" }]);
+  if (role === "owner") rows.push([{ text: "💳 Deposit (Tes)", callback_data: "deposit" }]);
   rows.push([{ text: "🧾 Riwayat Order", callback_data: "history" }]);
   return { inline_keyboard: rows };
 }
@@ -522,10 +528,7 @@ async function loadGopaySession() {
 async function handleDepositPrompt(ctx) {
   const { userId, role, messageId, isPhoto } = ctx;
   const kb = menuKeyboard(role);
-  if (role !== "reseller") {
-    await respond(userId, messageId, "Deposit hanya untuk reseller.\nSaldo owner berasal dari SMSCode.", kb, isPhoto);
-    return;
-  }
+  const min = depositMin(role);
   if (!gopay) {
     await respond(
       userId,
@@ -540,7 +543,7 @@ async function handleDepositPrompt(ctx) {
   await respond(
     userId,
     messageId,
-    `💳 *Deposit Saldo*\nKirim nominal deposit dalam angka, contoh: 25000\nMinimal ${rupiah(DEPOSIT_MIN)}, maksimal ${rupiah(DEPOSIT_MAX)}.\nKetik /batal untuk batal.`,
+    `💳 *Deposit Saldo*\nKirim nominal deposit dalam angka, contoh: 25000\nMinimal ${rupiah(min)}, maksimal ${rupiah(DEPOSIT_MAX)}.\nKetik /batal untuk batal.`,
     kb,
     isPhoto,
   );
@@ -548,12 +551,13 @@ async function handleDepositPrompt(ctx) {
 
 async function handleDepositAmount(user, amountText) {
   const chatId = user.userId;
-  const kb = menuKeyboard("reseller");
+  const kb = menuKeyboard(user.role);
+  const min = depositMin(user.role);
   const amount = Number(String(amountText).replace(/[^0-9]/g, ""));
-  if (!Number.isInteger(amount) || amount < DEPOSIT_MIN || amount > DEPOSIT_MAX) {
+  if (!Number.isInteger(amount) || amount < min || amount > DEPOSIT_MAX) {
     await sendPhotoView(
       chatId,
-      `Nominal tidak valid. Kirim angka ${rupiah(DEPOSIT_MIN)} – ${rupiah(DEPOSIT_MAX)}.`,
+      `Nominal tidak valid. Kirim angka ${rupiah(min)} – ${rupiah(DEPOSIT_MAX)}.`,
       kb,
     );
     return;
@@ -567,7 +571,9 @@ async function handleDepositAmount(user, amountText) {
   try {
     const taken = new Set(await db.takenDepositAmounts());
     let offset = null;
-    for (let i = 1; i <= 999; i++) {
+    // Owner tes: tanpa kode unik dulu supaya nominal tetap persis (misal Rp1).
+    const offsetStart = user.role === "owner" ? 0 : 1;
+    for (let i = offsetStart; i <= 999; i++) {
       if (!taken.has(amount + i)) {
         offset = i;
         break;
@@ -620,12 +626,16 @@ async function finishDeposit(txnId, providerTxId) {
     return null;
   });
   if (!res) return null;
-  const text =
-    `✅ *Deposit berhasil!*\n\n` +
-    `Nominal masuk: ${rupiah(res.amount)}\n` +
-    `Saldo reseller kamu: ${rupiah(res.balance)} (${res.balance} + 0)`;
+  const isOwner = res.userId === OWNER_ID;
+  const text = isOwner
+    ? `✅ *Deposit tes owner berhasil!*\n\n` +
+      `Nominal diterima: ${rupiah(res.amount)}\n` +
+      `Pembayaran QRIS terdeteksi otomatis.`
+    : `✅ *Deposit berhasil!*\n\n` +
+      `Nominal masuk: ${rupiah(res.amount)}\n` +
+      `Saldo reseller kamu: ${rupiah(res.balance)} (${res.balance} + 0)`;
   try {
-    await sendPhotoView(res.userId, text, menuKeyboard("reseller"));
+    await sendPhotoView(res.userId, text, menuKeyboard(isOwner ? "owner" : "reseller"));
   } catch (err) {
     log("deposit notify error", errorText(err));
   }
@@ -932,7 +942,7 @@ async function handleUpdate(update) {
   }
   const text = msg.text.trim();
 
-  if (awaitingDeposit.has(user.userId) && user.role === "reseller") {
+  if (awaitingDeposit.has(user.userId)) {
     if (text.startsWith("/")) {
       awaitingDeposit.delete(user.userId);
     } else {
