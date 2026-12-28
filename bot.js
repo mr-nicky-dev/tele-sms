@@ -454,9 +454,26 @@ async function handleOtp(ctx, orderId) {
   }
 }
 
+const CANCEL_WAIT_MS = 7 * 60 * 1000;
+
 async function handleCancel(ctx, orderId) {
   const { userId, role, messageId, isPhoto } = ctx;
   const kb = menuKeyboard(role);
+  const createdAt = await db.getOrderCreatedAt(orderId).catch(() => null);
+  if (createdAt) {
+    const waitMs = CANCEL_WAIT_MS - (Date.now() - new Date(createdAt).getTime());
+    if (waitMs > 0) {
+      const mins = Math.ceil(waitMs / 60000);
+      await respond(
+        userId,
+        messageId,
+        `Order ${orderId} belum bisa dibatalkan. Tunggu ${mins} menit lagi.`,
+        orderButtons(orderId),
+        isPhoto,
+      );
+      return;
+    }
+  }
   try {
     await sms.cancelOrder(orderId);
     await db.updateOrder(orderId, { status: "CANCELED" }).catch((e) => log("db update error", errorText(e)));
